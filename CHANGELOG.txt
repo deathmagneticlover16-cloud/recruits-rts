@@ -1,3 +1,14 @@
+Recruits: RTS Camera 0.24.15-server.1
+Cinematic camera rendering, rivers and battlefield atmosphere
+
+- Changed X to a reversible toggle. The field camera now uses separately timed elevation, horizontal, rotation and FOV channels, a configurable curved lift/back sweep, stronger physical displacement and a transient predictive overshoot that settles while remaining anchored to the live player or mount.
+- Routed the active transition through Minecraft's effective third-person perspective state: the real local player, head, armor, equipment, held items, mount and riding animation use the ordinary entity renderer, while first-person hands/body overlays are suppressed. No duplicate entity or stored starting pose is used.
+- Added leaf-only collision skipping and render-time camera-distance fading for porous cutout foliage. The configurable 0–2 block clear zone and 2–10 block transition use shader dithering, require no per-frame chunk rebuilds, and restore the vanilla cutout result at zero camera progress.
+- Verified LivingWind 1.4.0.1's compiled `WindSoundInstance.setGain(float)` path. RTS now injects after LivingWind calculates and clamps each fresh `requestedGain`, updates the age-zero crossfade prime for newly introduced sounds, preserves all native selection/crossfade/shelter/directional logic, and uses a noticeable configurable 2.0 maximum multiplier without cumulative gain.
+- Fixed Recruit river flight at its source: the manual swim controller no longer enforces positive Y velocity every tick. Signed bounded correction now preserves vanilla buoyancy, allows temporary per-member crossing movement, and lets formations reform on the opposite bank.
+- Added finite shared battlefield-haze regions fed by nearby native musket/cannon smoke. Successive volleys accumulate small low-opacity ground particles, LivingWind can seed their slow drift, emitters stop after a bounded window, and client configuration controls lifetime, density, opacity, drift, accumulation and a hard active-particle cap.
+- Build tooling accepts an explicit local Immersive Paintings JAR for reproducible source compilation without changing runtime packaging. Network protocol remains rts-camera-166 because packet registration and wire formats are unchanged. Source version and packaging references are 0.24.15-server.1.
+
 Recruits: RTS Camera 0.24.14-server.1
 Experimental cinematic field-command camera
 

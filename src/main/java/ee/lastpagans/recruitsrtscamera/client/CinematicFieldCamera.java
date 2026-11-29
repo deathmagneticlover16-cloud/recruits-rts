@@ -3,11 +3,15 @@ package ee.lastpagans.recruitsrtscamera.client;
 import ee.lastpagans.recruitsrtscamera.config.RTSClientConfig;
 import ee.lastpagans.recruitsrtscamera.mixin.CameraAccess;
 import net.minecraft.client.Camera;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -17,7 +21,8 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class CinematicFieldCamera {
     private static final Minecraft MC = Minecraft.getInstance();
-    private static final CinematicCameraMath.Channel POSITION = new CinematicCameraMath.Channel();
+    private static final CinematicCameraMath.Channel ELEVATION = new CinematicCameraMath.Channel();
+    private static final CinematicCameraMath.Channel HORIZONTAL = new CinematicCameraMath.Channel();
     private static final CinematicCameraMath.Channel ROTATION = new CinematicCameraMath.Channel();
     private static final CinematicCameraMath.Channel FOV = new CinematicCameraMath.Channel();
     private static final CinematicCameraMath.Channel WIND = new CinematicCameraMath.Channel();
@@ -29,12 +34,22 @@ public final class CinematicFieldCamera {
     private static float smoothedYaw;
     private static double collisionFraction = 1.0D;
     private static boolean elevatedLastFrame;
+    private static boolean requestedElevated;
+    private static boolean perspectiveTail;
 
     private CinematicFieldCamera() {
     }
 
     public static void clientTick() {
-        if (MC.player == null || MC.level == null) reset();
+        if (MC.player == null || MC.level == null || RTSCameraController.isActive()) {
+            while (RTSCameraKeyMappings.FIELD_COMMAND_CAMERA.consumeClick()) { }
+            reset();
+            return;
+        }
+        while (RTSCameraKeyMappings.FIELD_COMMAND_CAMERA.consumeClick()) {
+            if (MC.screen == null) requestedElevated = !requestedElevated;
+        }
+        if (!requestedElevated && !isTransitioning()) perspectiveTail = false;
     }
 
     public static void apply(Camera camera, float partialTick) {
@@ -49,30 +64,43 @@ public final class CinematicFieldCamera {
         double dt = lastFrameNanos == 0L ? 0.0D : Math.min(0.10D, (now - lastFrameNanos) * 1.0E-9D);
         lastFrameNanos = now;
 
-        boolean held = MC.screen == null && RTSCameraKeyMappings.FIELD_COMMAND_CAMERA.isDown();
-        double transitionSeconds = held
+        double transitionSeconds = requestedElevated
                 ? RTSClientConfig.FIELD_CAMERA_ASCENT_SECONDS.get()
                 : RTSClientConfig.FIELD_CAMERA_DESCENT_SECONDS.get();
-        double positionSmooth = transitionSeconds * 10.0D
+        double elevationSmooth = transitionSeconds * RTSClientConfig.FIELD_CAMERA_ELEVATION_TIMING.get()
+                * 10.0D
                 / RTSClientConfig.FIELD_CAMERA_POSITION_DAMPING.get();
+        double horizontalSmooth = transitionSeconds * RTSClientConfig.FIELD_CAMERA_HORIZONTAL_TIMING.get()
+                * 10.0D / RTSClientConfig.FIELD_CAMERA_POSITION_DAMPING.get();
         double rotationSmooth = transitionSeconds * 12.0D
-                / RTSClientConfig.FIELD_CAMERA_ROTATION_DAMPING.get();
+                / RTSClientConfig.FIELD_CAMERA_ROTATION_DAMPING.get()
+                * RTSClientConfig.FIELD_CAMERA_ROTATION_TIMING.get();
+        double fovSmooth = transitionSeconds * RTSClientConfig.FIELD_CAMERA_FOV_TIMING.get();
 
-        POSITION.step(held, positionSmooth, dt);
-        ROTATION.step(held, rotationSmooth, dt);
-        FOV.step(held, transitionSeconds, dt);
-        WIND.step(held, RTSClientConfig.FIELD_CAMERA_WIND_TRANSITION_SECONDS.get(), dt);
+        ELEVATION.step(requestedElevated, elevationSmooth, dt);
+        HORIZONTAL.step(requestedElevated, horizontalSmooth, dt);
+        ROTATION.step(requestedElevated, rotationSmooth, dt);
+        FOV.step(requestedElevated, fovSmooth, dt);
+        WIND.step(requestedElevated, RTSClientConfig.FIELD_CAMERA_WIND_TRANSITION_SECONDS.get(), dt);
         CinematicLivingWindAudio.update(WIND.eased());
 
-        if (!held && POSITION.value() == 0.0D && ROTATION.value() == 0.0D && FOV.value() == 0.0D) {
+        if (!requestedElevated && ELEVATION.value() == 0.0D && HORIZONTAL.value() == 0.0D
+                && ROTATION.value() == 0.0D && FOV.value() == 0.0D) {
+            if (perspectiveTail && MC.options.getCameraType() == CameraType.FIRST_PERSON) {
+                Vec3 liveEye = interpolatedAnchor(player, partialTick);
+                ((CameraAccess) camera).recruitsRts$setPosition(liveEye.x, liveEye.y, liveEye.z);
+            }
             clearTracking();
             return;
         }
+        perspectiveTail = true;
 
-        Vec3 vanillaPosition = camera.getPosition();
+        Vec3 renderedVanillaPosition = camera.getPosition();
         float vanillaYaw = camera.getYRot();
         float vanillaPitch = camera.getXRot();
         Vec3 anchor = interpolatedAnchor(player, partialTick);
+        Vec3 vanillaPosition = MC.options.getCameraType() == CameraType.FIRST_PERSON
+                ? anchor : renderedVanillaPosition;
         Vec3 velocity = horizontalVelocity(player);
 
         if (smoothedAnchor == null || !elevatedLastFrame) {
@@ -91,7 +119,14 @@ public final class CinematicFieldCamera {
         }
         elevatedLastFrame = true;
 
-        Vec3 prediction = smoothedVelocity.scale(RTSClientConfig.FIELD_CAMERA_PREDICTIVE_LEAD_SECONDS.get());
+        double elevationBlend = ELEVATION.eased();
+        double horizontalBlend = HORIZONTAL.eased();
+        double arc = CinematicCameraMath.trajectoryArc(elevationBlend, horizontalBlend);
+        double predictionEnvelope = CinematicCameraMath.predictionEnvelope(
+                elevationBlend, horizontalBlend, RTSClientConfig.FIELD_CAMERA_PREDICTION_SETTLE.get());
+        Vec3 prediction = smoothedVelocity.scale(
+                RTSClientConfig.FIELD_CAMERA_PREDICTIVE_LEAD_SECONDS.get()
+                        * RTSClientConfig.FIELD_CAMERA_PREDICTION_BOOST.get() * predictionEnvelope);
         double maxPrediction = RTSClientConfig.FIELD_CAMERA_MAX_PREDICTION.get();
         if (prediction.horizontalDistanceSqr() > maxPrediction * maxPrediction && maxPrediction > 0.0D) {
             prediction = prediction.normalize().scale(maxPrediction);
@@ -101,19 +136,22 @@ public final class CinematicFieldCamera {
 
         double yawRadians = Math.toRadians(smoothedYaw);
         Vec3 forward = new Vec3(-Math.sin(yawRadians), 0.0D, Math.cos(yawRadians));
-        Vec3 target = smoothedAnchor
+        double originBlend = Math.max(elevationBlend, horizontalBlend);
+        double displacement = RTSClientConfig.FIELD_CAMERA_DISPLACEMENT_SCALE.get();
+        Vec3 target = vanillaPosition.lerp(smoothedAnchor, originBlend)
                 .add(prediction)
-                .add(0.0D, RTSClientConfig.FIELD_CAMERA_ELEVATION.get(), 0.0D)
-                .subtract(forward.scale(RTSClientConfig.FIELD_CAMERA_BACK_DISTANCE.get()));
+                .add(0.0D, RTSClientConfig.FIELD_CAMERA_ELEVATION.get() * displacement * elevationBlend
+                        + RTSClientConfig.FIELD_CAMERA_CURVE_LIFT.get() * arc, 0.0D)
+                .subtract(forward.scale(RTSClientConfig.FIELD_CAMERA_BACK_DISTANCE.get()
+                        * displacement * horizontalBlend
+                        + RTSClientConfig.FIELD_CAMERA_CURVE_BACK.get() * arc));
         target = collide(smoothedAnchor, target, player, dt);
 
-        double positionBlend = POSITION.eased();
-        Vec3 finalPosition = vanillaPosition.lerp(target, positionBlend);
         float finalYaw = Mth.rotLerp((float) ROTATION.eased(), vanillaYaw, smoothedYaw);
         float finalPitch = Mth.lerp((float) ROTATION.eased(), vanillaPitch,
                 RTSClientConfig.FIELD_CAMERA_DOWN_ANGLE.get().floatValue());
         CameraAccess access = (CameraAccess) camera;
-        access.recruitsRts$setPosition(finalPosition.x, finalPosition.y, finalPosition.z);
+        access.recruitsRts$setPosition(target.x, target.y, target.z);
         access.recruitsRts$setRotation(finalYaw, finalPitch);
     }
 
@@ -155,9 +193,7 @@ public final class CinematicFieldCamera {
         };
         double allowed = 1.0D;
         for (Vec3 offset : offsets) {
-            HitResult hit = MC.level.clip(new ClipContext(
-                    start.add(offset), desired.add(offset),
-                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+            HitResult hit = clipIgnoringFoliage(start.add(offset), desired.add(offset), player);
             if (hit.getType() != HitResult.Type.MISS) {
                 double hitDistance = start.add(offset).distanceTo(hit.getLocation());
                 allowed = Math.min(allowed, Math.max(0.0D, (hitDistance - 0.18D) / distance));
@@ -174,16 +210,60 @@ public final class CinematicFieldCamera {
         return start.add(travel.scale(CinematicCameraMath.clamp01(collisionFraction)));
     }
 
+    private static HitResult clipIgnoringFoliage(Vec3 start, Vec3 desired, Player player) {
+        Vec3 direction = desired.subtract(start);
+        if (direction.lengthSqr() < 1.0E-8D) {
+            return MC.level.clip(new ClipContext(start, desired,
+                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        }
+        direction = direction.normalize();
+        Vec3 cursor = start;
+        HitResult last = null;
+        for (int skipped = 0; skipped < 24; skipped++) {
+            HitResult hit = MC.level.clip(new ClipContext(cursor, desired,
+                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+            last = hit;
+            if (hit.getType() != HitResult.Type.BLOCK) return hit;
+            BlockPos blockPos = ((BlockHitResult) hit).getBlockPos();
+            if (!MC.level.getBlockState(blockPos).is(BlockTags.LEAVES)) return hit;
+            Vec3 next = hit.getLocation().add(direction.scale(0.06D));
+            for (int step = 0; step < 12 && BlockPos.containing(next).equals(blockPos); step++) {
+                next = next.add(direction.scale(0.18D));
+            }
+            if (next.distanceToSqr(desired) < 1.0E-6D
+                    || next.distanceToSqr(start) >= desired.distanceToSqr(start)) {
+                return BlockHitResult.miss(desired, ((BlockHitResult) hit).getDirection(),
+                        BlockPos.containing(desired));
+            }
+            cursor = next;
+        }
+        return last == null || (last.getType() == HitResult.Type.BLOCK
+                && MC.level.getBlockState(((BlockHitResult) last).getBlockPos()).is(BlockTags.LEAVES))
+                ? BlockHitResult.miss(desired, net.minecraft.core.Direction.UP, BlockPos.containing(desired))
+                : last;
+    }
+
     public static double fovAdjustment() {
         return RTSClientConfig.FIELD_CAMERA_FOV_ADJUSTMENT.get() * FOV.eased();
     }
 
     public static boolean isTransitioning() {
-        return POSITION.value() > 0.0D;
+        return ELEVATION.value() > 0.0D || HORIZONTAL.value() > 0.0D;
+    }
+
+    public static boolean usesThirdPersonRendering() {
+        return requestedElevated || isTransitioning() || perspectiveTail;
+    }
+
+    public static double renderProgress() {
+        return Math.max(ELEVATION.eased(), HORIZONTAL.eased());
     }
 
     public static void reset() {
-        POSITION.reset();
+        requestedElevated = false;
+        perspectiveTail = false;
+        ELEVATION.reset();
+        HORIZONTAL.reset();
         ROTATION.reset();
         FOV.reset();
         WIND.reset();

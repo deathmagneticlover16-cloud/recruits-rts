@@ -17,7 +17,7 @@
   "key.recruits_rts_camera.camera_up": "Move RTS Camera Up",
   "key.recruits_rts_camera.camera_down": "Move RTS Camera Down",
   "key.recruits_rts_camera.show_planned_orders": "Hold to Show All Planned Orders",
-  "key.recruits_rts_camera.field_command_camera": "Hold Cinematic Field Camera",
+  "key.recruits_rts_camera.field_command_camera": "Toggle Cinematic Field Camera",
   "recruits_rts_camera.stat.damage": "Damage",
   "recruits_rts_camera.stat.damage.description": "Current melee damage dealt by the soldier's equipped weapon. Ranged projectile damage is tracked separately by its weapon.",
   "recruits_rts_camera.stat.melee_skill": "Melee Skill",

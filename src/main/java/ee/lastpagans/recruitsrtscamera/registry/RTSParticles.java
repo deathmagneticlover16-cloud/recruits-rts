@@ -16,6 +16,8 @@ public final class RTSParticles {
             PARTICLES.register("black_powder_fog", () -> new SimpleParticleType(false));
     public static final RegistryObject<SimpleParticleType> MUSKET_POWDER_FOG =
             PARTICLES.register("musket_powder_fog", () -> new SimpleParticleType(false));
+    public static final RegistryObject<SimpleParticleType> BATTLEFIELD_HAZE =
+            PARTICLES.register("battlefield_haze", () -> new SimpleParticleType(false));
 
     private RTSParticles() { }
 

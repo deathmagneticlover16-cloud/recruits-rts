@@ -55,7 +55,13 @@ dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
     implementation fg.deobf(files('libs/recruits.jar'))
     implementation fg.deobf(files('libs/freecam.jar'))
-    compileOnly fg.deobf('curse.maven:immersive-paintings-639584:7809908')
+    if (project.hasProperty('immersive_paintings_jar')) {
+        // Source-validation environments can point at the supplied optional-mod JAR
+        // without publishing it or making it part of the runtime distribution.
+        compileOnly fg.deobf(files(project.property('immersive_paintings_jar')))
+    } else {
+        compileOnly fg.deobf('curse.maven:immersive-paintings-639584:7809908')
+    }
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 }
 

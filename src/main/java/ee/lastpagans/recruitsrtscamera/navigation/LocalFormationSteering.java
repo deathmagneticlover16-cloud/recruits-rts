@@ -79,12 +79,18 @@ public final class LocalFormationSteering {
         double pace = Math.min(0.115D * safeScale, horizontal * 0.18D);
         double requestedX = horizontal > 1.0E-5D ? error.x / horizontal * pace : 0.0D;
         double requestedZ = horizontal > 1.0E-5D ? error.z / horizontal * pace : 0.0D;
-        double requestedY = Math.max(0.035D, Math.min(0.10D, error.y * 0.16D + 0.045D));
+        // Preserve vanilla buoyancy instead of injecting a mandatory upward impulse.
+        // The former max(0.035, ...) made every water tick positive, so formation
+        // correction accumulated into a literal climb through the sky. This signed,
+        // damped correction can rise toward a water node or settle back down to it.
+        double requestedY = Math.max(-0.035D, Math.min(0.035D, error.y * 0.08D));
+        double existingY = Math.max(-0.08D, Math.min(0.08D, current.y));
+        double vertical = existingY * 0.82D + requestedY * 0.18D;
         mover.getNavigation().stop();
         mover.getMoveControl().setWantedPosition(mover.getX(), mover.getY(), mover.getZ(), 0.0D);
         mover.setSwimming(true);
         mover.setDeltaMovement(current.x * 0.35D + requestedX * 0.65D,
-                Math.max(current.y * 0.35D, requestedY),
+                vertical,
                 current.z * 0.35D + requestedZ * 0.65D);
         mover.hasImpulse = true;
         return true;

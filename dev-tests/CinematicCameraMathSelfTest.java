@@ -7,6 +7,13 @@ public final class CinematicCameraMathSelfTest {
         near(CinematicCameraMath.easeInOutSine(1.0D), 1.0D, "sine end");
         near(CinematicCameraMath.easeInOutSine(-2.0D), 0.0D, "lower clamp");
         near(CinematicCameraMath.easeInOutSine(2.0D), 1.0D, "upper clamp");
+        near(CinematicCameraMath.trajectoryArc(0.0D, 0.0D), 0.0D, "arc start");
+        near(CinematicCameraMath.trajectoryArc(0.5D, 0.5D), 1.0D, "arc apex");
+        near(CinematicCameraMath.trajectoryArc(1.0D, 1.0D), 0.0D, "arc end");
+        near(CinematicCameraMath.predictionEnvelope(1.0D, 1.0D, 0.28D),
+                0.28D, "settled predictive lead");
+        require(CinematicCameraMath.predictionEnvelope(0.5D, 0.5D, 0.28D) <= 1.0D,
+                "mid-transition predictive overshoot must remain bounded");
 
         CinematicCameraMath.Channel channel = new CinematicCameraMath.Channel();
         for (int i = 0; i < 51; i++) channel.step(true, 0.85D, 1.0D / 60.0D);

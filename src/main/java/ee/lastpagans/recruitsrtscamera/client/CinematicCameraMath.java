@@ -19,6 +19,19 @@ public final class CinematicCameraMath {
         return Math.max(0.0D, Math.min(1.0D, value));
     }
 
+    /** Symmetric mid-transition bulge used to turn a diagonal into a real camera arc. */
+    public static double trajectoryArc(double elevationBlend, double horizontalBlend) {
+        double progress = clamp01((elevationBlend + horizontalBlend) * 0.5D);
+        return Math.sin(Math.PI * progress);
+    }
+
+    /** Lead overshoots during travel, then settles to a small steady tracking fraction. */
+    public static double predictionEnvelope(double elevationBlend, double horizontalBlend,
+                                            double settledFraction) {
+        return Math.min(1.0D, clamp01(settledFraction) * clamp01(elevationBlend)
+                + trajectoryArc(elevationBlend, horizontalBlend));
+    }
+
     /**
      * A critically damped, velocity-preserving scalar channel. Its velocity is not
      * reset when the target reverses, so interrupted holds remain position- and

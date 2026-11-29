@@ -7,6 +7,8 @@
   "client": [
     "CameraAccess",
     "CinematicCameraMixin",
+    "CinematicCameraTypeMixin",
+    "CinematicFoliageShaderMixin",
     "CinematicFovMixin",
     "GameRendererAccess",
     "KeyMappingMixin",

@@ -69,6 +69,7 @@ public final class BlackPowderFogParticle extends TextureSheetParticle {
         public Particle createParticle(SimpleParticleType type, ClientLevel level,
                                        double x, double y, double z,
                                        double xSpeed, double ySpeed, double zSpeed) {
+            BattlefieldSmokeClient.record(x, y, z);
             RTSClientConfig.SmokeResolution quality = RTSClientConfig.BLACK_POWDER_SMOKE_RESOLUTION.get();
             Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
             double distance = camera.distanceTo(new Vec3(x, y, z));
@@ -93,6 +94,8 @@ public final class BlackPowderFogParticle extends TextureSheetParticle {
                     sprites -> new Provider(sprites, 1.0F));
             event.registerSpriteSet(RTSParticles.MUSKET_POWDER_FOG.get(),
                     sprites -> new Provider(sprites, 0.58F));
+            event.registerSpriteSet(RTSParticles.BATTLEFIELD_HAZE.get(),
+                    BattlefieldHazeParticle.Provider::new);
         }
     }
 }

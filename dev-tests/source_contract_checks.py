@@ -115,17 +115,34 @@ cinematic_math = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/Ci
 cinematic_wind = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/CinematicLivingWindAudio.java")
 living_wind_mixin = source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/LivingWindGainMixin.java")
 camera_mixins = source("src/main/resources/recruits_rts_camera.mixins.json")
+camera_type_mixin = source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/CinematicCameraTypeMixin.java")
+foliage_mixin = source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/CinematicFoliageShaderMixin.java")
+battlefield_smoke = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/BattlefieldSmokeClient.java")
+battlefield_haze = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/BattlefieldHazeParticle.java")
+client_config = source("src/main/java/ee/lastpagans/recruitsrtscamera/config/RTSClientConfig.java")
 
 require(keys, "event.register(FIELD_COMMAND_CAMERA)",
-        "the experimental field camera needs its own configurable hold mapping")
-require(cinematic_camera, "FIELD_COMMAND_CAMERA.isDown()",
-        "field-camera elevation must remain a hold action")
+        "the experimental field camera needs its own configurable mapping")
+require(cinematic_camera, "FIELD_COMMAND_CAMERA.consumeClick()",
+        "field-camera elevation must use edge-triggered toggle input")
+require(cinematic_camera, "requestedElevated = !requestedElevated",
+        "a second toggle press must reverse the live transition")
 require(cinematic_camera, "|| RTSCameraController.isActive()",
         "the field camera must not replace or interfere with detached RTS Freecam")
 require(cinematic_camera, "camera.getEntity() != player",
         "the field camera must stay anchored to the live player camera entity")
 require(cinematic_camera, "FIELD_CAMERA_MAX_PREDICTION",
         "horizontal predictive lead must remain bounded")
+require(cinematic_camera, "CinematicCameraMath.trajectoryArc",
+        "vertical and horizontal displacement need a pronounced curved trajectory")
+require(cinematic_camera, "FIELD_CAMERA_ELEVATION_TIMING",
+        "camera elevation needs its own configurable transition timing")
+require(cinematic_camera, "FIELD_CAMERA_HORIZONTAL_TIMING",
+        "camera horizontal displacement needs its own configurable timing")
+require(cinematic_camera, "FIELD_CAMERA_DISPLACEMENT_SCALE",
+        "existing client configs need a new physical displacement intensity")
+require(cinematic_camera, "FIELD_CAMERA_PREDICTION_BOOST",
+        "existing client configs need a stronger predictive glide multiplier")
 require(cinematic_camera, "ClipContext.Block.COLLIDER",
         "field-camera travel needs terrain collision")
 for token in ("setPos(", "setYRot(", "setXRot(", "setDeltaMovement(", "stopRiding("):
@@ -143,10 +160,42 @@ require(living_wind_mixin, "@Pseudo",
         "LivingWind must remain an optional client integration")
 require(living_wind_mixin, 'method = "setGain(F)V"',
         "RTS must amplify LivingWind's freshly mixed gain instead of creating audio")
+require(living_wind_mixin, "requestedGain = CinematicLivingWindAudio.amplify(requestedGain)",
+        "LivingWind 1.4 must receive amplification at its active requested-gain field")
+require(living_wind_mixin, "if (ageTicks == 0) smoothedGain = requestedGain",
+        "new LivingWind crossfade clips must inherit the current cinematic gain")
 require(living_wind_mixin, "require = 0",
         "an absent or incompatible LivingWind must not prevent RTS from loading")
-for mixin_name in ("CameraAccess", "CinematicCameraMixin", "CinematicFovMixin", "LivingWindGainMixin"):
+require(camera_type_mixin, 'method = "isFirstPerson"',
+        "cinematic rendering must use Minecraft's established third-person perspective path")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/CinematicFovMixin.java"),
+        'method = "renderItemInHand"', "cinematic mode must suppress first-person hands")
+require(cinematic_camera, "BlockTags.LEAVES",
+        "camera collision may bypass leaves but not solid terrain")
+require(foliage_mixin, 'getUniform("RtsFoliageStrength")',
+        "cutout foliage fading must be render-time and camera-relative")
+for shader in ("rendertype_cutout", "rendertype_cutout_mipped"):
+    shader_source = source(f"src/main/resources/assets/minecraft/shaders/core/{shader}.fsh")
+    require(shader_source, "smoothstep(RtsFoliageClear, RtsFoliageFade, vertexDistance)",
+            f"{shader} must smoothly fade porous foliage by camera distance")
+    require(shader_source, "if (opacity <= dither(gl_FragCoord.xy)) discard;",
+            f"{shader} needs depth-safe cutout transparency without chunk rebuilds")
+for mixin_name in ("CameraAccess", "CinematicCameraMixin", "CinematicCameraTypeMixin",
+                   "CinematicFoliageShaderMixin", "CinematicFovMixin", "LivingWindGainMixin"):
     require(camera_mixins, mixin_name, f"{mixin_name} must be registered as a client mixin")
+require(steering, "double requestedY = Math.max(-0.035D, Math.min(0.035D",
+        "swimming must use signed bounded vertical correction")
+forbid(steering, "double requestedY = Math.max(0.035D",
+       "swimming must never force a positive vertical impulse every tick")
+require(battlefield_smoke, "MAX_REGIONS = 96",
+        "battlefield smoke aggregation needs a hard shared-region bound")
+require(battlefield_smoke, "BATTLEFIELD_SMOKE_PARTICLE_LIMIT",
+        "persistent haze must obey its client-side active-particle limit")
+require(battlefield_haze, "BATTLEFIELD_SMOKE_LIFETIME_SECONDS",
+        "persistent haze lifetime must remain configurable")
+for smoke_setting in ("BATTLEFIELD_SMOKE_DENSITY", "BATTLEFIELD_SMOKE_OPACITY",
+                      "BATTLEFIELD_SMOKE_DRIFT_SPEED", "BATTLEFIELD_SMOKE_ACCUMULATION"):
+    require(client_config, smoke_setting, f"missing client smoke setting {smoke_setting}")
 
 require(formation, "applyFormationFacing(recruit, mover,", "formation movement needs one facing owner")
 require(formation, "? memberHeading : headingTo(mover.position(), desired, memberHeading)",
@@ -1181,8 +1230,8 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.24.14-server.1", "semantic version must be updated")
-require(controller, "0.24.14-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.24.14-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.24.15-server.1", "semantic version must be updated")
+require(controller, "0.24.15-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.24.15-server.1.jar", "build helper version must be updated")
 
-print("0.24.14-server.1 source contracts passed")
+print("0.24.15-server.1 source contracts passed")
