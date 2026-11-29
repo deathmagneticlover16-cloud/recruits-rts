@@ -110,6 +110,43 @@ trotting_invoker = source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/T
 trotting_pick = source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/TrottingArmoredWagonMixin.java")
 trotting_math = source("src/main/java/ee/lastpagans/recruitsrtscamera/compat/ScythedWagonMath.java")
 mods_toml = source("src/main/resources/META-INF/mods.toml")
+cinematic_camera = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/CinematicFieldCamera.java")
+cinematic_math = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/CinematicCameraMath.java")
+cinematic_wind = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/CinematicLivingWindAudio.java")
+living_wind_mixin = source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/LivingWindGainMixin.java")
+camera_mixins = source("src/main/resources/recruits_rts_camera.mixins.json")
+
+require(keys, "event.register(FIELD_COMMAND_CAMERA)",
+        "the experimental field camera needs its own configurable hold mapping")
+require(cinematic_camera, "FIELD_COMMAND_CAMERA.isDown()",
+        "field-camera elevation must remain a hold action")
+require(cinematic_camera, "|| RTSCameraController.isActive()",
+        "the field camera must not replace or interfere with detached RTS Freecam")
+require(cinematic_camera, "camera.getEntity() != player",
+        "the field camera must stay anchored to the live player camera entity")
+require(cinematic_camera, "FIELD_CAMERA_MAX_PREDICTION",
+        "horizontal predictive lead must remain bounded")
+require(cinematic_camera, "ClipContext.Block.COLLIDER",
+        "field-camera travel needs terrain collision")
+for token in ("setPos(", "setYRot(", "setXRot(", "setDeltaMovement(", "stopRiding("):
+    forbid(cinematic_camera, token,
+           "field-camera rendering must never mutate player or mount transforms")
+require(cinematic_math, "-(Math.cos(Math.PI * clamped) - 1.0D) * 0.5D",
+        "camera and wind transitions must use the specified ease-in-out sine")
+require(cinematic_wind, "1.0D + (maximum - 1.0D)",
+        "LivingWind amplification must scale its existing gain from unity")
+require(cinematic_camera, "CinematicLivingWindAudio.update(WIND.eased())",
+        "LivingWind gain must follow its own sine-shaped reversible channel")
+require(cinematic_wind, "Math.max(originalGain, safetyLimit)",
+        "the safety ceiling must not make LivingWind quieter than its original mix")
+require(living_wind_mixin, "@Pseudo",
+        "LivingWind must remain an optional client integration")
+require(living_wind_mixin, 'method = "setGain(F)V"',
+        "RTS must amplify LivingWind's freshly mixed gain instead of creating audio")
+require(living_wind_mixin, "require = 0",
+        "an absent or incompatible LivingWind must not prevent RTS from loading")
+for mixin_name in ("CameraAccess", "CinematicCameraMixin", "CinematicFovMixin", "LivingWindGainMixin"):
+    require(camera_mixins, mixin_name, f"{mixin_name} must be registered as a client mixin")
 
 require(formation, "applyFormationFacing(recruit, mover,", "formation movement needs one facing owner")
 require(formation, "? memberHeading : headingTo(mover.position(), desired, memberHeading)",
@@ -1144,8 +1181,8 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.24.13-server.1", "semantic version must be updated")
-require(controller, "0.24.13-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.24.13-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.24.14-server.1", "semantic version must be updated")
+require(controller, "0.24.14-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.24.14-server.1.jar", "build helper version must be updated")
 
-print("0.24.13-server.1 source contracts passed")
+print("0.24.14-server.1 source contracts passed")

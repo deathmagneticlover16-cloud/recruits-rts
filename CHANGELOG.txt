@@ -1,3 +1,13 @@
+Recruits: RTS Camera 0.24.14-server.1
+Experimental cinematic field-command camera
+
+- Added a separate configurable hold action (X by default) that rises 20 blocks and moves 12 blocks behind the live player/mount anchor while pitching smoothly to 55 degrees. It never replaces, freezes, rotates, teleports or dismounts the controlled entity, and the existing detached RTS Freecam remains unchanged.
+- Position, rotation, FOV and optional wind gain use independent, reversible, velocity-preserving transition channels followed by exact ease-in-out sine shaping. Releasing midway returns to the current live perspective without replaying a canned starting pose.
+- Added frame-frequency interpolated player/mount anchoring, bounded horizontal velocity prediction, frame-rate-independent damping, multi-ray terrain collision with smooth recovery, and elevated yaw/anchor smoothing to suppress mount/head jitter without forcing entity rotation.
+- LivingWind integration amplifies only its existing freshly mixed wind gains. It creates no sound, preserves LivingWind weather/biome/shelter/direction/gust/crossfade logic, applies the same sine-shaped rise/fall to existing and newly introduced clips, clamps output, and restores unity on release or disconnect.
+- Added client configuration for elevation, back distance, pitch, ascent/descent timing, predictive lead, prediction limit, position/rotation damping, FOV adjustment, collision recovery, LivingWind enablement, maximum multiplier, transition time and safety limit.
+- Network protocol remains rts-camera-166 because this feature is entirely client-side and changes no packet registration or wire format. Source version and packaging references are 0.24.14-server.1. The Forge build remains for the packager by request.
+
 Recruits: RTS Camera 0.24.13-server.1
 
 - Reworked formation terrain authority: one transient Recruit goal can no longer cancel a whole group, one-block rises/descents retain per-member paths across mixed Y levels, replaceable grass/brush no longer behaves like a wall, and incomplete routes cannot finish in open water.

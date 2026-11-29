@@ -134,6 +134,13 @@ public final class RTSCameraKeyMappings {
             CATEGORY
     );
 
+    public static final KeyMapping FIELD_COMMAND_CAMERA = new KeyMapping(
+            "key.recruits_rts_camera.field_command_camera",
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_X,
+            CATEGORY
+    );
+
     private RTSCameraKeyMappings() {
     }
 
@@ -156,6 +163,7 @@ public final class RTSCameraKeyMappings {
         event.register(CAMERA_UP);
         event.register(CAMERA_DOWN);
         event.register(SHOW_PLANNED_ORDERS);
+        event.register(FIELD_COMMAND_CAMERA);
     }
 
     /** True when a raw key is already owned by an RTS action. */
@@ -176,6 +184,7 @@ public final class RTSCameraKeyMappings {
                 || HALT.matches(key, scanCode)
                 || CAMERA_UP.matches(key, scanCode)
                 || CAMERA_DOWN.matches(key, scanCode)
-                || SHOW_PLANNED_ORDERS.matches(key, scanCode);
+                || SHOW_PLANNED_ORDERS.matches(key, scanCode)
+                || FIELD_COMMAND_CAMERA.matches(key, scanCode);
     }
 }

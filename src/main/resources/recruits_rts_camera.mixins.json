@@ -5,11 +5,15 @@
   "compatibilityLevel": "JAVA_17",
   "mixins": ["MobGoalAccess", "RecruitRoutingMixin", "RecruitShieldMixin", "RecruitDeathSoundMixin", "RecruitGoalGateMixin", "HorsemanGoalGateMixin", "NomadGoalGateMixin", "FormationUtilsMixin", "NativeOrderFormationReleaseMixin", "NativeFaceCommandMixin", "RTSMountEntityPushMixin", "BowVolleyMixin", "CrossbowVolleyMixin", "NomadVolleyMixin", "RangedJavelinEquipmentMixin", "TrottingArmoredWagonMixin", "TrottingWagonRecruitDriverMixin", "TrottingVehicleInvoker", "ServerLevelObserverMixin"],
   "client": [
+    "CameraAccess",
+    "CinematicCameraMixin",
+    "CinematicFovMixin",
     "GameRendererAccess",
     "KeyMappingMixin",
     "KeyboardHandlerMixin",
     "EntityTeamColorMixin",
-    "MinecraftSelectionGlowMixin"
+    "MinecraftSelectionGlowMixin",
+    "LivingWindGainMixin"
   ],
   "injectors": {
     "defaultRequire": 1

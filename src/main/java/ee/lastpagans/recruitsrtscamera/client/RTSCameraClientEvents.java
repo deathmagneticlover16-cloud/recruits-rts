@@ -38,6 +38,7 @@ public final class RTSCameraClientEvents {
         // own mappings are whitelisted, so it can consume them normally below.
         InputGate.suppressDisallowedKeyMappings();
         if (event.phase == TickEvent.Phase.END) {
+            CinematicFieldCamera.clientTick();
             RTSCameraController.clientTick();
             if (RTSCameraController.isActive()) {
                 observerWasActive = true;
@@ -116,6 +117,7 @@ public final class RTSCameraClientEvents {
         AdvisorClient.reset();
         CavalryRumbleClient.reset();
         CavalryCameraShakeClient.reset();
+        CinematicFieldCamera.reset();
         TacticalWorldRenderer.reset();
     }
 
