@@ -392,6 +392,14 @@ public final class RTSCommandFacade {
         return SelectionGroupManager.makeBundle(RTSCameraController.commanderSelectedGroups());
     }
 
+    public static boolean unbindSelectionGroups() {
+        return SelectionGroupManager.unbind(RTSCameraController.commanderSelectedGroups());
+    }
+
+    public static boolean selectionHasBinding() {
+        return SelectionGroupManager.hasBinding(RTSCameraController.commanderSelectedGroups());
+    }
+
     public static void beginGroupHotkeyAssignment() {
         SelectionGroupManager.beginDirectAssignment(RTSCameraController.commanderSelectedGroups());
     }

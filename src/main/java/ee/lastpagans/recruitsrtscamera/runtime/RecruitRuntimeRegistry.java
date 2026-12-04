@@ -13,21 +13,28 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
-/** Event-maintained recruit index; callers never need to rediscover managed recruits globally. */
+/**
+ * Event-maintained recruit index; callers never need to rediscover managed recruits globally.
+ *
+ * <p>Threading: {@link #brain} is reached from Recruit goal gates, which performance mods may
+ * tick on worker threads, so lookups and lazy registration use concurrent collections.
+ * Lifecycle removals (leave/death) are owned by the server thread through
+ * {@link ServerThreadGate}; snapshots are immutable and rebuilt per tick.</p>
+ */
 @Mod.EventBusSubscriber(modid = RecruitsRTSCameraMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class RecruitRuntimeRegistry {
-    private static final Map<UUID, RecruitRuntimeBrain> BRAINS = new HashMap<>();
-    private static final Map<UUID, Set<UUID>> BY_GROUP = new HashMap<>();
+    private static final Map<UUID, RecruitRuntimeBrain> BRAINS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Set<UUID>> BY_GROUP = new ConcurrentHashMap<>();
     /** One immutable army snapshot per level/tick, shared by every runtime manager. */
-    private static final Map<ServerLevel, LoadedSnapshot> LOADED_SNAPSHOTS = new HashMap<>();
-    private static long rosterRevision;
+    private static final Map<ServerLevel, LoadedSnapshot> LOADED_SNAPSHOTS = new ConcurrentHashMap<>();
+    private static final AtomicLong ROSTER_REVISION = new AtomicLong();
 
     private RecruitRuntimeRegistry() {
     }
@@ -35,19 +42,29 @@ public final class RecruitRuntimeRegistry {
     public static RecruitRuntimeBrain brain(AbstractRecruitEntity recruit) {
         RecruitRuntimeBrain brain = BRAINS.get(recruit.getUUID());
         if (brain == null) {
-            brain = new RecruitRuntimeBrain(recruit);
-            BRAINS.put(recruit.getUUID(), brain);
-            rosterChanged();
+            if (!recruit.isAlive() || recruit.isRemoved()) {
+                // A worker-thread goal may still query a recruit whose removal is queued. Never
+                // resurrect it in the registry; hand back a detached brain instead.
+                return new RecruitRuntimeBrain(recruit);
+            }
+            RecruitRuntimeBrain created = new RecruitRuntimeBrain(recruit);
+            brain = BRAINS.putIfAbsent(recruit.getUUID(), created);
+            if (brain == null) {
+                brain = created;
+                rosterChanged();
+            }
         }
-        UUID oldGroup = brain.groupId();
-        brain.attach(recruit);
-        if (oldGroup != null && !oldGroup.equals(brain.groupId())) {
-            removeFromGroup(oldGroup, recruit.getUUID());
-            rosterChanged();
-        }
-        if (brain.groupId() != null
-                && BY_GROUP.computeIfAbsent(brain.groupId(), ignored -> new HashSet<>()).add(recruit.getUUID())) {
-            rosterChanged();
+        synchronized (brain) {
+            UUID oldGroup = brain.groupId();
+            brain.attach(recruit);
+            if (oldGroup != null && !oldGroup.equals(brain.groupId())) {
+                removeFromGroup(oldGroup, recruit.getUUID());
+                rosterChanged();
+            }
+            if (brain.groupId() != null && BY_GROUP.computeIfAbsent(brain.groupId(),
+                    ignored -> ConcurrentHashMap.newKeySet()).add(recruit.getUUID())) {
+                rosterChanged();
+            }
         }
         return brain;
     }
@@ -67,7 +84,8 @@ public final class RecruitRuntimeRegistry {
         if (level == null) return List.of();
         LoadedSnapshot cached = LOADED_SNAPSHOTS.get(level);
         long gameTime = level.getGameTime();
-        if (cached != null && cached.gameTime == gameTime && cached.rosterRevision == rosterRevision) {
+        long revision = ROSTER_REVISION.get();
+        if (cached != null && cached.gameTime == gameTime && cached.rosterRevision == revision) {
             return cached.recruits;
         }
         List<AbstractRecruitEntity> result = new ArrayList<>();
@@ -78,7 +96,7 @@ public final class RecruitRuntimeRegistry {
             }
         }
         List<AbstractRecruitEntity> snapshot = List.copyOf(result);
-        LOADED_SNAPSHOTS.put(level, new LoadedSnapshot(gameTime, rosterRevision, snapshot));
+        LOADED_SNAPSHOTS.put(level, new LoadedSnapshot(gameTime, revision, snapshot));
         return snapshot;
     }
 
@@ -120,12 +138,16 @@ public final class RecruitRuntimeRegistry {
 
     @SubscribeEvent
     public static void onLeave(EntityLeaveLevelEvent event) {
-        if (!event.getLevel().isClientSide && event.getEntity() instanceof AbstractRecruitEntity recruit) remove(recruit);
+        if (!event.getLevel().isClientSide && event.getEntity() instanceof AbstractRecruitEntity recruit) {
+            ServerThreadGate.defer(event.getLevel(), () -> remove(recruit));
+        }
     }
 
     @SubscribeEvent
     public static void onDeath(LivingDeathEvent event) {
-        if (!event.getEntity().level().isClientSide && event.getEntity() instanceof AbstractRecruitEntity recruit) remove(recruit);
+        if (!event.getEntity().level().isClientSide && event.getEntity() instanceof AbstractRecruitEntity recruit) {
+            ServerThreadGate.defer(recruit.level(), () -> remove(recruit));
+        }
     }
 
     private static void remove(AbstractRecruitEntity recruit) {
@@ -135,10 +157,10 @@ public final class RecruitRuntimeRegistry {
     }
 
     private static void removeFromGroup(UUID groupId, UUID recruitId) {
-        Set<UUID> members = BY_GROUP.get(groupId);
-        if (members == null) return;
-        members.remove(recruitId);
-        if (members.isEmpty()) BY_GROUP.remove(groupId);
+        BY_GROUP.computeIfPresent(groupId, (ignored, members) -> {
+            members.remove(recruitId);
+            return members.isEmpty() ? null : members;
+        });
     }
 
     @SubscribeEvent
@@ -146,12 +168,12 @@ public final class RecruitRuntimeRegistry {
         BRAINS.clear();
         BY_GROUP.clear();
         LOADED_SNAPSHOTS.clear();
-        rosterRevision = 0L;
+        ROSTER_REVISION.set(0L);
     }
 
     private static void rosterChanged() {
-        rosterRevision++;
-        LOADED_SNAPSHOTS.clear();
+        // Snapshots are keyed by revision, so a racing rebuild is merely discarded next lookup.
+        ROSTER_REVISION.incrementAndGet();
     }
 
     private record LoadedSnapshot(long gameTime, long rosterRevision, List<AbstractRecruitEntity> recruits) { }

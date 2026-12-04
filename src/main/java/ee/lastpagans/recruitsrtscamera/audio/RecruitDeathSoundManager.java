@@ -52,10 +52,16 @@ public final class RecruitDeathSoundManager {
             return;
         }
 
-        int delay = leastCrowdedDelay(level.dimension(), recruit.getX(), recruit.getY(), recruit.getZ(), now,
-                level.random.nextInt(MAX_DELAY_TICKS + 1));
-        QUEUE.add(new ScheduledSound(level.dimension(), now + delay,
-                recruit.getX(), recruit.getY(), recruit.getZ(), pitch, variant));
+        double x = recruit.getX();
+        double y = recruit.getY();
+        double z = recruit.getZ();
+        // QUEUE is a plain PriorityQueue drained on the server tick; deaths inside worker-thread
+        // entity ticks are scheduled from the server thread.
+        ee.lastpagans.recruitsrtscamera.runtime.ServerThreadGate.defer(level, () -> {
+            int delay = leastCrowdedDelay(level.dimension(), x, y, z, now,
+                    level.random.nextInt(MAX_DELAY_TICKS + 1));
+            QUEUE.add(new ScheduledSound(level.dimension(), now + delay, x, y, z, pitch, variant));
+        });
     }
 
     @SubscribeEvent

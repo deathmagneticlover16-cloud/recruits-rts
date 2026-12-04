@@ -19,6 +19,7 @@ import ee.lastpagans.recruitsrtscamera.network.RTSCameraNetwork;
 import ee.lastpagans.recruitsrtscamera.persistence.RTSRoutingSavedData;
 import ee.lastpagans.recruitsrtscamera.runtime.RecruitRuntimeRegistry;
 import ee.lastpagans.recruitsrtscamera.runtime.RecruitSpatialIndex;
+import ee.lastpagans.recruitsrtscamera.runtime.ServerThreadGate;
 import ee.lastpagans.recruitsrtscamera.server.BodyguardManager;
 import ee.lastpagans.recruitsrtscamera.server.MoraleItemRegistry;
 import ee.lastpagans.recruitsrtscamera.troops.TroopStatProfile;
@@ -120,11 +121,18 @@ public final class BattleMechanicsManager {
         LivingEntity victim = event.getEntity();
         Entity rawAttacker = event.getSource().getEntity();
         LivingEntity attacker = rawAttacker instanceof LivingEntity living ? living : null;
+        float amount = event.getAmount();
+        // Combat-session bookkeeping and guard rallies touch shared maps and other entities:
+        // server thread only. A worker-thread hurt event is replayed at the next drain.
+        ServerThreadGate.defer(victim.level(), () -> handleHurt(victim, attacker, amount));
+    }
+
+    private static void handleHurt(LivingEntity victim, LivingEntity attacker, float amount) {
         long now = victim.level().getGameTime();
 
         if (victim instanceof ServerPlayer player) {
             if ((BodyguardManager.isRtsActive(player) || BodyguardManager.getBodyguard(player) != null)
-                    && event.getAmount() > 0.0F) {
+                    && amount > 0.0F) {
                 notifyAdvisor(player, AdvisorEvent.GENERAL_ATTACKED, 20 * 9, now);
                 if (attacker != null && !player.isAlliedTo(attacker)) {
                     rallyBodyguardGuard(player, attacker);
@@ -153,8 +161,12 @@ public final class BattleMechanicsManager {
     @SubscribeEvent
     public static void onDeath(LivingDeathEvent event) {
         if (event.getEntity().level().isClientSide) return;
+        LivingEntity dead = event.getEntity();
+        ServerThreadGate.defer(dead.level(), () -> handleDeath(dead));
+    }
 
-        if (event.getEntity() instanceof AbstractRecruitEntity recruit) {
+    private static void handleDeath(LivingEntity dead) {
+        if (dead instanceof AbstractRecruitEntity recruit) {
             if (recruit.getGroup() != null && carriesMoraleItem(recruit)
                     && recruit.level() instanceof ServerLevel level) {
                 // Losing the sacred/important standard is intentionally a one-time shock, not
@@ -175,7 +187,7 @@ public final class BattleMechanicsManager {
             return;
         }
 
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (!(dead instanceof ServerPlayer player)) return;
         if (!BodyguardManager.isRtsActive(player) && BodyguardManager.getBodyguard(player) == null) return;
         ServerLevel level = player.serverLevel();
         Set<UUID> shockedGroups = new HashSet<>();
@@ -208,7 +220,10 @@ public final class BattleMechanicsManager {
         }
         for (GroupRuntime group : groups.values()) {
             FormationRuntime.repairGroundSlots(group.level, group.groupId, group.members);
+            TroopStatService.updateGroupLoad(group.groupId, group.totalWeight, group.totalCapacity,
+                    group.members.size());
         }
+        TroopStatService.retainGroupLoads(groups.keySet());
         return groups;
     }
 
@@ -620,6 +635,9 @@ public final class BattleMechanicsManager {
 
     public static void adjustGroupMorale(ServerLevel level, UUID groupId, float delta) {
         if (level == null || groupId == null || Math.abs(delta) < 1.0E-5F) return;
+        // Group-wide morale writes touch every member entity: server thread only. Cavalry and
+        // charge damage handlers can call this from worker-thread entity ticks.
+        if (ServerThreadGate.defer(level, () -> adjustGroupMorale(level, groupId, delta))) return;
         // A carried standard/eagle does not regenerate morale for free; it reduces incoming
         // group-wide morale shocks. The tag is intentionally external (#rts:morale_items)
         // so the server can nominate any banner/standard item through a datapack.

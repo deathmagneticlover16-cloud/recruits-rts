@@ -2621,7 +2621,7 @@ public final class RTSCameraController {
         int textX = panelX + 9;
         int textWidth = panelWidth - 16;
         int y = panelY + 7;
-        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.24.15-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
+        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.24.16-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
         y += lineHeight;
         drawHudLine(graphics,
                 (commandCursor ? "COMMAND" : "CAMERA LOOK") + " · " + SELECTED_GROUPS.size()
@@ -2766,15 +2766,42 @@ public final class RTSCameraController {
             route.add(center);
             route.addAll(preview.waypoints());
             scene.route(route, TACTICAL_ROUTE_COLOR, 0.32F, true, previewFlowSpeed(groupId));
+            int budget = perGroupSlotBudget(visible.size());
+            if (preview.finalSlots() != null && !preview.finalSlots().isEmpty()) {
+                // Exact end state from the server: a square stays a square while its members
+                // are still strung out along the route.
+                List<Vec3> slots = preview.finalSlots();
+                int stride = slotStride(slots.size(), budget);
+                for (int i = 0; i < slots.size(); i += stride) {
+                    scene.slot(slots.get(i).add(0.0D, 0.06D, 0.0D), preview.facing(), TACTICAL_SLOT_COLOR, false);
+                }
+                continue;
+            }
+            // Brief fallback before the first authoritative sync arrives (about one tick).
             Vec3 delta = preview.destination().subtract(center);
-            List<Vec3> stencil = new ArrayList<>();
-            for (AbstractRecruitEntity recruit : recruits) {
-                if (stencil.size() >= 192) break;
-                Vec3 slot = interpolatedVisualUnitPosition(recruit, partialTick).add(delta).add(0.0D, 0.06D, 0.0D);
-                stencil.add(slot);
+            int stride = slotStride(recruits.size(), budget);
+            for (int i = 0; i < recruits.size(); i += stride) {
+                Vec3 slot = interpolatedVisualUnitPosition(recruits.get(i), partialTick)
+                        .add(delta).add(0.0D, 0.06D, 0.0D);
                 scene.slot(slot, selectedArmyFacing(), TACTICAL_SLOT_COLOR, false);
             }
         }
+    }
+
+    /**
+     * Preview slot budget. The old flat caps (192-384 slots total, filled group by group)
+     * meant only the first ~3 groups of a large army were ever drawn. Every visible group now
+     * gets an equal share of a much larger budget and is evenly thinned only past it.
+     */
+    private static final int PREVIEW_SLOT_BUDGET = 6144;
+    private static final int MIN_SLOTS_PER_GROUP = 96;
+
+    private static int perGroupSlotBudget(int groups) {
+        return Math.max(MIN_SLOTS_PER_GROUP, PREVIEW_SLOT_BUDGET / Math.max(1, groups));
+    }
+
+    private static int slotStride(int count, int budget) {
+        return count <= budget ? 1 : (int) Math.ceil(count / (double) Math.max(1, budget));
     }
 
     private static void appendRouteScene(TacticalRenderScene.Builder scene, float partialTick) {
@@ -2803,13 +2830,12 @@ public final class RTSCameraController {
         Vec3 armyCenter = selectedArmyCenterInterpolated(partialTick);
         if (armyCenter != null) scene.route(List.of(armyCenter, armyCenter.add(delta)),
                 TACTICAL_ROUTE_COLOR, 0.34F, true, 1.65F);
-        List<Vec3> stencil = new ArrayList<>();
+        int budget = perGroupSlotBudget(groups.size());
         for (List<AbstractRecruitEntity> recruits : groups.values()) {
-            for (AbstractRecruitEntity recruit : recruits) {
-                if (stencil.size() >= 384) break;
-                Vec3 source = interpolatedVisualUnitPosition(recruit, partialTick);
+            int stride = slotStride(recruits.size(), budget);
+            for (int i = 0; i < recruits.size(); i += stride) {
+                Vec3 source = interpolatedVisualUnitPosition(recruits.get(i), partialTick);
                 Vec3 transformed = rotateAround(source, armyCenter, translationRotationDegrees).add(delta);
-                stencil.add(transformed);
                 scene.slot(transformed, selectedArmyFacing() + (float) translationRotationDegrees,
                         TACTICAL_SLOT_COLOR, false);
             }
@@ -2837,9 +2863,9 @@ public final class RTSCameraController {
     private static void appendRotationScene(TacticalRenderScene.Builder scene) {
         FormationRotationMath.Point pivot = new FormationRotationMath.Point(rotationPivot.x, rotationPivot.z);
         List<Vec3> stencil = new ArrayList<>();
-        for (RotationPreviewPoint preview : ROTATION_PREVIEW) {
-            if (stencil.size() >= 256) break;
-            Vec3 world = preview.world();
+        int stride = slotStride(ROTATION_PREVIEW.size(), PREVIEW_SLOT_BUDGET);
+        for (int pi = 0; pi < ROTATION_PREVIEW.size(); pi += stride) {
+            Vec3 world = ROTATION_PREVIEW.get(pi).world();
             FormationRotationMath.Point rotated = FormationRotationMath.rotate(
                     new FormationRotationMath.Point(world.x, world.z), pivot, rotationDegrees);
             Vec3 slot = new Vec3(rotated.x(), world.y + 0.05D, rotated.z());
@@ -2857,13 +2883,15 @@ public final class RTSCameraController {
         Vec3 oldCenter = selectedArmyCenterInterpolated(partialTick);
         if (oldCenter == null || target == null) return;
         Vec3 delta = target.subtract(oldCenter);
-        List<Vec3> stencil = new ArrayList<>();
-        for (AbstractRecruitEntity recruit : loadedOwnedRecruits()) {
-            if (recruit.getGroup() == null || !SELECTED_GROUPS.contains(recruit.getGroup())) continue;
-            if (stencil.size() >= maximum) break;
-            Vec3 slot = interpolatedVisualUnitPosition(recruit, partialTick).add(delta).add(0.0D, 0.05D, 0.0D);
-            stencil.add(slot);
-            scene.slot(slot, selectedArmyFacing(), TACTICAL_SLOT_COLOR, false);
+        Map<UUID, List<AbstractRecruitEntity>> groups = selectedLoadedGroups();
+        int budget = perGroupSlotBudget(groups.size());
+        for (List<AbstractRecruitEntity> recruits : groups.values()) {
+            int stride = slotStride(recruits.size(), budget);
+            for (int i = 0; i < recruits.size(); i += stride) {
+                Vec3 slot = interpolatedVisualUnitPosition(recruits.get(i), partialTick)
+                        .add(delta).add(0.0D, 0.05D, 0.0D);
+                scene.slot(slot, selectedArmyFacing(), TACTICAL_SLOT_COLOR, false);
+            }
         }
     }
 
@@ -2877,6 +2905,12 @@ public final class RTSCameraController {
         double dz = end.z - start.z;
         double rawWidth = Math.hypot(dx, dz);
         if (rawWidth < FrontageMath.MIN_FRONTAGE) return;
+        if (rawWidth > FrontageMath.MAX_FRONTAGE) {
+            // Trim exactly as the issued order does (from the drag start), so the preview's
+            // centre and facing match the line the army will actually form.
+            double scale = FrontageMath.MAX_FRONTAGE / rawWidth;
+            end = new Vec3(start.x + dx * scale, start.y + (end.y - start.y) * scale, start.z + dz * scale);
+        }
         double width = Math.min(FrontageMath.MAX_FRONTAGE, rawWidth);
         double lineX = dx / rawWidth;
         double lineZ = dz / rawWidth;
@@ -2894,7 +2928,8 @@ public final class RTSCameraController {
         double rightX = Math.cos(yaw), rightZ = Math.sin(yaw);
         double forwardX = -Math.sin(yaw), forwardZ = Math.cos(yaw);
         List<Vec3> allSlots = new ArrayList<>();
-        for (int gi = 0; gi < ordered.size() && allSlots.size() < 384; gi++) {
+        int groupBudget = perGroupSlotBudget(ordered.size());
+        for (int gi = 0; gi < ordered.size(); gi++) {
             UUID groupId = ordered.get(gi);
             List<AbstractRecruitEntity> recruits = groups.get(groupId);
             FrontageMath.GroupSegment segment = segments.get(gi);
@@ -2922,9 +2957,11 @@ public final class RTSCameraController {
                 int ranks = wedge ? 0 : FormationSlotMath.bestRanksForWidth(
                         infantry, segment.allocatedWidth(), spacing, mounted);
                 FormationKind kind = wedge ? FormationKind.CAVALRY_WEDGE : FormationKind.LINE;
-                for (FormationSlotMath.Offset offset : FormationSlotMath.create(
-                        kind, infantry, spacing, ranks, segment.allocatedWidth(), mounted)) {
-                    if (allSlots.size() >= 384) break;
+                List<FormationSlotMath.Offset> offsets = FormationSlotMath.create(
+                        kind, infantry, spacing, ranks, segment.allocatedWidth(), mounted);
+                int stride = slotStride(offsets.size(), groupBudget);
+                for (int oi = 0; oi < offsets.size(); oi += stride) {
+                    FormationSlotMath.Offset offset = offsets.get(oi);
                     Vec3 slot = new Vec3(centerX + rightX * offset.right() - forwardX * offset.back(),
                             midY + 0.05D, centerZ + rightZ * offset.right() - forwardZ * offset.back());
                     allSlots.add(slot);
@@ -2933,7 +2970,7 @@ public final class RTSCameraController {
             }
             double heavySpacing = artillery <= 1 ? 0.0D : Math.max(ArtilleryFormationMath.MIN_GUN_SPACING,
                     Math.min(ArtilleryFormationMath.MAX_GUN_SPACING, segment.allocatedWidth() / (artillery - 1.0D)));
-            for (int i = 0; i < artillery && allSlots.size() < 384; i++) {
+            for (int i = 0; i < artillery; i++) {
                 double offset = (i - (artillery - 1) * 0.5D) * heavySpacing;
                 Vec3 slot = new Vec3(centerX + rightX * offset, midY + 0.08D, centerZ + rightZ * offset);
                 allSlots.add(slot);
@@ -2941,7 +2978,7 @@ public final class RTSCameraController {
             }
             double shipSpacing = ships <= 1 ? 0.0D : Math.max(SmallShipsCompat.MIN_SPACING,
                     Math.min(SmallShipsCompat.MAX_SPACING, segment.allocatedWidth() / (ships - 1.0D)));
-            for (int i = 0; i < ships && allSlots.size() < 384; i++) {
+            for (int i = 0; i < ships; i++) {
                 double offset = (i - (ships - 1) * 0.5D) * shipSpacing;
                 Vec3 slot = new Vec3(centerX + rightX * offset, midY + 0.10D, centerZ + rightZ * offset);
                 allSlots.add(slot);
@@ -3055,7 +3092,8 @@ public final class RTSCameraController {
     }
 
     public static void applyFormationRouteSync(UUID groupId, Vec3 serverCenter, Vec3 destination,
-                                               List<Vec3> waypoints, boolean moving) {
+                                               List<Vec3> waypoints, boolean moving,
+                                               float facing, List<Vec3> finalSlots) {
         if (groupId == null) return;
         tacticalSceneDirty = true;
         if (!moving) {
@@ -3073,8 +3111,19 @@ public final class RTSCameraController {
             if (point != null && point.distanceToSqr(liveStart) > 0.20D * 0.20D) remaining.add(point);
         }
         if (remaining.isEmpty()) remaining.add(destination);
+        List<Vec3> slots = finalSlots;
+        float slotFacing = facing;
+        if (slots == null && previous != null && previous.finalSlots() != null) {
+            // Unchanged end state: keep the last authoritative slots, shifted if the server
+            // re-resolved the destination height/position slightly.
+            Vec3 shift = destination.subtract(previous.destination());
+            slots = shift.lengthSqr() < 1.0E-6D ? previous.finalSlots()
+                    : previous.finalSlots().stream().map(slot -> slot.add(shift)).toList();
+            slotFacing = previous.facing();
+        }
         CURRENT_ORDER_PREVIEWS.put(groupId, new CurrentOrderPreview(
-                List.copyOf(remaining), destination, frontageStart, frontageEnd, System.currentTimeMillis()));
+                List.copyOf(remaining), destination, frontageStart, frontageEnd, System.currentTimeMillis(),
+                slotFacing, slots));
     }
 
     private static void rememberFrontageOrderPreview(Vec3 start, Vec3 end) {
@@ -3555,9 +3604,18 @@ public final class RTSCameraController {
     private record RotationPreviewPoint(Vec3 world) {
     }
 
+    /**
+     * {@code finalSlots}/{@code facing} are the server-authoritative end-state slots (null until
+     * the first route sync after an order). They are drawn instead of the live relative shape.
+     */
     private record CurrentOrderPreview(
-            List<Vec3> waypoints, Vec3 destination, Vec3 frontageStart, Vec3 frontageEnd, long issuedMillis
+            List<Vec3> waypoints, Vec3 destination, Vec3 frontageStart, Vec3 frontageEnd, long issuedMillis,
+            float facing, List<Vec3> finalSlots
     ) {
+        CurrentOrderPreview(List<Vec3> waypoints, Vec3 destination, Vec3 frontageStart, Vec3 frontageEnd,
+                            long issuedMillis) {
+            this(waypoints, destination, frontageStart, frontageEnd, issuedMillis, Float.NaN, null);
+        }
     }
 
     public record FogVisionSource(Vec3 position, double radius) {

@@ -1,5 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.troops;
 
+import java.util.concurrent.ConcurrentHashMap;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.BowmanEntity;
 import com.talhanation.recruits.entities.CrossBowmanEntity;
@@ -53,7 +54,35 @@ public final class TroopStatService {
     private static final String WEIGHT_KEY = "RecruitsRTSCarriedWeight";
     private static final String CAPACITY_KEY = "RecruitsRTSCarryCapacity";
     private static final String LOAD_RATIO_KEY = "RecruitsRTSLoadRatio";
-    private static final Map<UUID, LiveState> LIVE = new HashMap<>();
+    private static final Map<UUID, LiveState> LIVE = new ConcurrentHashMap<>();
+    /**
+     * Pooled load ratio per formation (sum of carried weight / sum of capacity). Movement uses
+     * the pooled value so soldiers in identical kit march at one pace: per-soldier inventories
+     * diverge through looted armour, picked-up blocks and uneven ammunition, which used to make
+     * individual members of the same unit dramatically slower than their neighbours.
+     */
+    private static final Map<UUID, Double> GROUP_LOAD_RATIO = new ConcurrentHashMap<>();
+
+    /** Called by the battle sampler once per interval with the group's summed load. */
+    public static void updateGroupLoad(UUID groupId, double totalWeight, double totalCapacity, int members) {
+        if (groupId == null) return;
+        if (members < 2 || totalCapacity <= 0.0D) {
+            GROUP_LOAD_RATIO.remove(groupId);
+            return;
+        }
+        GROUP_LOAD_RATIO.put(groupId, totalWeight / totalCapacity);
+    }
+
+    public static void retainGroupLoads(java.util.Set<UUID> liveGroups) {
+        GROUP_LOAD_RATIO.keySet().retainAll(liveGroups);
+    }
+
+    /** The load ratio that drives movement: the formation's pooled ratio when available. */
+    static double movementLoadRatio(AbstractRecruitEntity recruit, double individualRatio) {
+        UUID group = recruit.getGroup();
+        Double pooled = group == null ? null : GROUP_LOAD_RATIO.get(group);
+        return pooled == null ? individualRatio : pooled;
+    }
 
     private TroopStatService() { }
 
@@ -71,8 +100,9 @@ public final class TroopStatService {
         if (recruit == null || !recruit.isAlive()) return SoldierStats.EMPTY;
         Load load = calculateLoad(recruit);
         double ratio = load.capacity <= 0.0D ? 0.0D : load.weight / load.capacity;
+        double movementRatio = movementLoadRatio(recruit, ratio);
         double movementPenalty = RTSServerConfig.ENCUMBRANCE_ENABLED.get()
-                ? Math.min(RTSServerConfig.ENCUMBRANCE_MAX_SPEED_PENALTY.get(), movementPenalty(ratio)) : 0.0D;
+                ? Math.min(RTSServerConfig.ENCUMBRANCE_MAX_SPEED_PENALTY.get(), movementPenalty(movementRatio)) : 0.0D;
         LivingEntity carrier = recruit.getVehicle() instanceof LivingEntity living ? living : recruit;
         if (carrier != recruit) movementPenalty /= 1.75D;
         applyCarrier(recruit, carrier, -movementPenalty);
@@ -86,7 +116,7 @@ public final class TroopStatService {
                 ? Math.min(3.0D, 1.0D + excess * RTSServerConfig.ENCUMBRANCE_FATIGUE_SCALE.get()) : 1.0D;
         double fatigueRecovery = 1.0D / (1.0D + excess * 1.60D);
         if (!RTSServerConfig.ENCUMBRANCE_ENABLED.get()) fatigueRecovery = 1.0D;
-        TroopStatProfile profile = liveProfile(recruit, fatigue, load.ammunition, carrier, ratio);
+        TroopStatProfile profile = liveProfile(recruit, fatigue, load.ammunition, carrier, movementRatio);
         SoldierStats result = new SoldierStats(profile, load.weight, load.capacity, ratio,
                 fatigueGain, fatigueRecovery, load.ammunition, load.food);
         LiveState state = LIVE.computeIfAbsent(recruit.getUUID(), ignored -> new LiveState());
@@ -108,7 +138,7 @@ public final class TroopStatService {
         SoldierStats old = current(recruit);
         LivingEntity carrier = recruit.getVehicle() instanceof LivingEntity living ? living : recruit;
         SoldierStats updated = new SoldierStats(
-                liveProfile(recruit, fatigue, old.ammunition(), carrier, old.loadRatio()),
+                liveProfile(recruit, fatigue, old.ammunition(), carrier, movementLoadRatio(recruit, old.loadRatio())),
                 old.carriedWeight(), old.capacity(), old.loadRatio(),
                 old.fatigueGainMultiplier(), old.fatigueRecoveryMultiplier(), old.ammunition(), old.food());
         LiveState state = LIVE.computeIfAbsent(recruit.getUUID(), ignored -> new LiveState());
@@ -342,6 +372,7 @@ public final class TroopStatService {
 
     @SubscribeEvent
     public static void onStop(ServerStoppedEvent event) {
+        GROUP_LOAD_RATIO.clear();
         LIVE.values().forEach(state -> removeModifier(state.carrier));
         LIVE.clear();
     }

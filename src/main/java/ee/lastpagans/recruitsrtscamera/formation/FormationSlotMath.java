@@ -77,20 +77,125 @@ public final class FormationSlotMath {
         }
     }
 
-    /** Hungarian assignment for normal groups; deterministic greedy fallback for very large groups. */
+    /** Deep enough that a thousand-man block still fits its allotted frontage. */
+    public static final int MAX_RANKS = 64;
+
+    /** Exact Hungarian matching up to this size; larger groups use spatial bisection. */
+    static final int EXACT_ASSIGNMENT_LIMIT = 120;
+    private static final int BISECTION_LEAF = 48;
+
+    /**
+     * Optimal assignment for normal groups. Large groups (hundreds to thousands of recruits)
+     * use a locality-preserving recursive bisection: both sets are centred on their own
+     * centroid (shape matching, so a distant army keeps its internal order), split at the
+     * median along the slot set's principal axis, and matched exactly at small leaves.
+     *
+     * <p>The previous large-group fallback was order-dependent greedy nearest-slot. Early
+     * soldiers took the good slots and the tail inherited leftovers across the formation, so
+     * big blocks crossed through themselves, lost cohesion and left "slow" stragglers.</p>
+     */
     public static int[] assign(List<Point> units, List<Point> slots) {
         int count = Math.min(units.size(), slots.size());
         if (count <= 0) return new int[0];
-        if (count > 120) return greedy(units, slots, count);
-        double[][] costs = new double[count][count];
+        if (count <= EXACT_ASSIGNMENT_LIMIT) return exact(units, slots, identity(count), identity(count));
+        double[] unitCentroid = centroid(units, count);
+        double[] slotCentroid = centroid(slots, count);
+        double[] ux = new double[count];
+        double[] uz = new double[count];
+        double[] sx = new double[count];
+        double[] sz = new double[count];
         for (int i = 0; i < count; i++) {
-            for (int j = 0; j < count; j++) {
-                double dx = units.get(i).x - slots.get(j).x;
-                double dz = units.get(i).z - slots.get(j).z;
+            ux[i] = units.get(i).x - unitCentroid[0];
+            uz[i] = units.get(i).z - unitCentroid[1];
+            sx[i] = slots.get(i).x - slotCentroid[0];
+            sz[i] = slots.get(i).z - slotCentroid[1];
+        }
+        int[] result = new int[count];
+        bisect(units, slots, ux, uz, sx, sz, identity(count), identity(count), result);
+        return result;
+    }
+
+    private static void bisect(List<Point> units, List<Point> slots, double[] ux, double[] uz,
+                               double[] sx, double[] sz, int[] unitIds, int[] slotIds, int[] result) {
+        int n = unitIds.length;
+        if (n <= BISECTION_LEAF) {
+            int[] local = exact(units, slots, unitIds, slotIds);
+            for (int i = 0; i < n; i++) result[unitIds[i]] = slotIds[local[i]];
+            return;
+        }
+        // Principal axis of this slot subset (2x2 covariance), so a long line splits along its
+        // frontage and a deep column along its depth.
+        double mx = 0.0D, mz = 0.0D;
+        for (int id : slotIds) { mx += sx[id]; mz += sz[id]; }
+        mx /= n;
+        mz /= n;
+        double cxx = 0.0D, czz = 0.0D, cxz = 0.0D;
+        for (int id : slotIds) {
+            double dx = sx[id] - mx, dz = sz[id] - mz;
+            cxx += dx * dx;
+            czz += dz * dz;
+            cxz += dx * dz;
+        }
+        double angle = 0.5D * Math.atan2(2.0D * cxz, cxx - czz);
+        double ax = Math.cos(angle), az = Math.sin(angle);
+        Integer[] sortedUnits = sortedBy(unitIds, id -> ux[id] * ax + uz[id] * az);
+        Integer[] sortedSlots = sortedBy(slotIds, id -> sx[id] * ax + sz[id] * az);
+        int half = n / 2;
+        int[] lowUnits = new int[half], highUnits = new int[n - half];
+        int[] lowSlots = new int[half], highSlots = new int[n - half];
+        for (int i = 0; i < n; i++) {
+            if (i < half) {
+                lowUnits[i] = sortedUnits[i];
+                lowSlots[i] = sortedSlots[i];
+            } else {
+                highUnits[i - half] = sortedUnits[i];
+                highSlots[i - half] = sortedSlots[i];
+            }
+        }
+        bisect(units, slots, ux, uz, sx, sz, lowUnits, lowSlots, result);
+        bisect(units, slots, ux, uz, sx, sz, highUnits, highSlots, result);
+    }
+
+    private static Integer[] sortedBy(int[] ids, java.util.function.IntToDoubleFunction key) {
+        Integer[] boxed = new Integer[ids.length];
+        for (int i = 0; i < ids.length; i++) boxed[i] = ids[i];
+        // Tie-break by id so the result is deterministic across ticks and servers.
+        java.util.Arrays.sort(boxed, (a, b) -> {
+            int compared = Double.compare(key.applyAsDouble(a), key.applyAsDouble(b));
+            return compared != 0 ? compared : Integer.compare(a, b);
+        });
+        return boxed;
+    }
+
+    /** Exact matching of a subset; returns, per unit position i, the index into slotIds. */
+    private static int[] exact(List<Point> units, List<Point> slots, int[] unitIds, int[] slotIds) {
+        int n = unitIds.length;
+        double[][] costs = new double[n][n];
+        for (int i = 0; i < n; i++) {
+            Point unit = units.get(unitIds[i]);
+            for (int j = 0; j < n; j++) {
+                Point slot = slots.get(slotIds[j]);
+                double dx = unit.x - slot.x;
+                double dz = unit.z - slot.z;
                 costs[i][j] = dx * dx + dz * dz;
             }
         }
         return hungarian(costs);
+    }
+
+    private static int[] identity(int count) {
+        int[] ids = new int[count];
+        for (int i = 0; i < count; i++) ids[i] = i;
+        return ids;
+    }
+
+    private static double[] centroid(List<Point> points, int count) {
+        double x = 0.0D, z = 0.0D;
+        for (int i = 0; i < count; i++) {
+            x += points.get(i).x;
+            z += points.get(i).z;
+        }
+        return new double[] {x / count, z / count};
     }
 
     /** Selects the rank count whose production grid most closely matches an authored width. */
@@ -102,7 +207,7 @@ public final class FormationSlotMath {
         double side = Math.max(1.0D, 1.02D * spacing) * mountedScale;
         int bestRanks = 1;
         double bestError = Double.POSITIVE_INFINITY;
-        for (int ranks = 1; ranks <= Math.min(20, safeCount); ranks++) {
+        for (int ranks = 1; ranks <= Math.min(MAX_RANKS, safeCount); ranks++) {
             int columns = (int) Math.ceil(safeCount / (double) ranks);
             double width = Math.max(0.0D, (columns - 1) * side);
             double error = Math.abs(width - Math.max(0.0D, targetWidth));
@@ -161,30 +266,6 @@ public final class FormationSlotMath {
         }
         int[] result = new int[n];
         for (int j = 1; j <= n; j++) result[p[j] - 1] = j - 1;
-        return result;
-    }
-
-    private static int[] greedy(List<Point> units, List<Point> slots, int count) {
-        int[] result = new int[count];
-        boolean[] used = new boolean[count];
-        for (int unit = 0; unit < count; unit++) {
-            Point position = units.get(unit);
-            int best = -1;
-            double bestCost = Double.POSITIVE_INFINITY;
-            for (int slot = 0; slot < count; slot++) {
-                if (used[slot]) continue;
-                Point candidate = slots.get(slot);
-                double dx = position.x - candidate.x;
-                double dz = position.z - candidate.z;
-                double cost = dx * dx + dz * dz;
-                if (cost < bestCost) {
-                    bestCost = cost;
-                    best = slot;
-                }
-            }
-            result[unit] = best;
-            used[best] = true;
-        }
         return result;
     }
 

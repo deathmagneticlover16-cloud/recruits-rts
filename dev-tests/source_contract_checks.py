@@ -404,7 +404,7 @@ require(facade, "commanderPreferSelectedGroup(clicked)",
         "Shift range selection must give the clicked group inspector precedence")
 require(ui_ids, 'HOVER_STATS_PANEL = "hover.stats_panel"', "hover inspector needs a stable panel ID")
 require(runtime_registry, "record LoadedSnapshot", "runtime managers need a shared per-tick recruit snapshot")
-require(runtime_registry, "cached.gameTime == gameTime && cached.rosterRevision == rosterRevision",
+require(runtime_registry, "cached.gameTime == gameTime && cached.rosterRevision == revision",
         "same-tick recruit scans must reuse their immutable snapshot")
 require(formation, "final Vec3RingBuffer trail", "formation trails need constant-time eviction")
 require(formation, "for (UUID id : state.orderedMemberIds)", "formation member order must be cached")
@@ -518,7 +518,7 @@ require(formation_packet, "packet.kind == FormationKind.CAVALRY_WEDGE || packet.
         "wedge and its square toggle must use one native formation controller")
 require(formation, "mover != recruit && (travelling || !arrived)",
         "mounted bodies must retain the route tangent through slow arrival cohesion")
-require(formation, "? slotError > 4.0D * 4.0D ? 1.025D",
+require(formation, "return 1.0D + 0.06D * Math.min(1.0D, (slotDistance - 0.85D) / 7.0D);",
         "mounted laggards need bounded catch-up instead of teleport-like surges")
 require(formation, "cohesionDistance = mountedMember ? 0.85D : 1.55D",
         "mounted cohesion must tighten before the virtual centre resumes full pace")
@@ -825,7 +825,7 @@ require(cavalry_combat, "equippedMeleeDamage", "cavalry impact must include its 
 require(cavalry_combat, "state.lastSpeed", "cavalry impact must scale from measured travel speed")
 require(tactical, "Math.expm1", "charge acceleration must grow exponentially for the shared infantry/cavalry system")
 require(stat_service, "movementPenalty /= 1.75D", "mounted carried weight impact must be 1.75x lower")
-require(network, 'PROTOCOL = "rts-camera-166"', "camera observer packets require protocol 166")
+require(network, 'PROTOCOL = "rts-camera-167"', "route sync with final slots requires protocol 167")
 require(pathfinder, "supportedRiseAhead", "mounted movement needs an early collision-backed rise probe")
 require(steering, "Math.max(current.y, 0.52D)",
         "local mounted steering must actively lift over a verified one-block rise")
@@ -843,7 +843,7 @@ require(pathfinder, "canyonDepth * canyonDepth * 12.0D",
         "level-endpoint routes must strongly prefer a safe rim detour over a canyon descent")
 require(formation, "Math.max(0.68D, 1.0D - laggardShare * 0.55D)",
         "laggards must not reduce the main formation to a crawl")
-require(formation, "slotError > 4.0D * 4.0D ? 1.05D",
+require(formation, "return 1.0D + 0.25D * Math.min(1.0D, (slotDistance - 1.55D) / 6.5D);",
         "foot laggards need a bounded human catch-up pace")
 require(formation, "agent.steeringTarget", "laggards must face their personal route tangent")
 require(formation, "Vec3 pathGoal = desired;",
@@ -1230,8 +1230,8 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.24.15-server.1", "semantic version must be updated")
-require(controller, "0.24.15-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.24.15-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.24.16-server.1", "semantic version must be updated")
+require(controller, "0.24.16-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.24.16-server.1.jar", "build helper version must be updated")
 
-print("0.24.15-server.1 source contracts passed")
+print("0.24.16-server.1 source contracts passed")

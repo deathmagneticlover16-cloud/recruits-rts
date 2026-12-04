@@ -10,7 +10,8 @@ import java.util.List;
  */
 public final class FrontageMath {
     public static final double MIN_FRONTAGE = 2.0D;
-    public static final double MAX_FRONTAGE = 80.0D;
+    /** Large armies (thousands of recruits) need room for a real line; 80 squashed them. */
+    public static final double MAX_FRONTAGE = 256.0D;
     public static final double DEFAULT_GROUP_GAP = 1.5D;
 
     private FrontageMath() {
@@ -93,7 +94,9 @@ public final class FrontageMath {
         LineFit best = null;
         double bestScore = Double.POSITIVE_INFINITY;
 
-        for (int ranks = 1; ranks <= Math.min(20, count); ranks++) {
+        // 20 ranks capped a 1,000-man group at 50+ files; at minimum spacing that overflowed
+        // its frontage segment into its neighbours ("bogus" frontage for large armies).
+        for (int ranks = 1; ranks <= Math.min(FormationSlotMath.MAX_RANKS, count); ranks++) {
             int columns = (int) Math.ceil(count / (double) ranks);
             double spacing;
             if (columns <= 1) {

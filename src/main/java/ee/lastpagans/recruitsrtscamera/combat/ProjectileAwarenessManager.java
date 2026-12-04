@@ -1,5 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.combat;
 
+import java.util.concurrent.ConcurrentHashMap;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
 import ee.lastpagans.recruitsrtscamera.config.RTSServerConfig;
@@ -25,7 +26,7 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = RecruitsRTSCameraMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class ProjectileAwarenessManager {
     private static final long ALERT_TICKS = 20L * 4L;
-    private static final Map<UUID, Threat> THREATS = new HashMap<>();
+    private static final Map<UUID, Threat> THREATS = new ConcurrentHashMap<>();
 
     private ProjectileAwarenessManager() {
     }

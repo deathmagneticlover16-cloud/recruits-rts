@@ -23,13 +23,18 @@ public final class FormationVolleyManager {
     private static final int CROSSBOW_MAX_READY_WAIT = 12;
     private static final int JAVELIN_JOIN_TICKS = 6;
     private static final int MAX_GROUP_CLOCKS = 1_024;
+    /**
+     * Access-ordered: even get() restructures it. Volley clocks are queried from Recruit goal
+     * ticks, which performance mods may run on worker threads, so every entry point is
+     * synchronized on this class.
+     */
     private static final Map<UUID, VolleyState> GROUPS = new LinkedHashMap<>(128, 0.75F, true);
     private static long lastCleanupAt = Long.MIN_VALUE;
 
     private FormationVolleyManager() { }
 
     /** Attack-time value injected into every Bowman goal in the group. */
-    public static int bowAttackTime(AbstractRecruitEntity recruit) {
+    public static synchronized int bowAttackTime(AbstractRecruitEntity recruit) {
         if (!eligible(recruit)) return Integer.MIN_VALUE;
         long now = recruit.level().getGameTime();
         VolleyState state = state(recruit.getGroup(), now);
@@ -43,7 +48,7 @@ public final class FormationVolleyManager {
     }
 
     /** Hold loaded crossbows until the formation is ready, with a bounded straggler timeout. */
-    public static boolean crossbowMayRelease(CrossBowmanEntity recruit) {
+    public static synchronized boolean crossbowMayRelease(CrossBowmanEntity recruit) {
         if (!eligible(recruit) || !(recruit.level() instanceof ServerLevel level)) return true;
         long now = level.getGameTime();
         VolleyState state = state(recruit.getGroup(), now);
@@ -61,7 +66,7 @@ public final class FormationVolleyManager {
     }
 
     /** One fixed animation release tick and reload clock for every javelin in a group volley. */
-    public static long reserveJavelinRelease(AbstractRecruitEntity recruit, int windupTicks, int reloadTicks) {
+    public static synchronized long reserveJavelinRelease(AbstractRecruitEntity recruit, int windupTicks, int reloadTicks) {
         if (!eligible(recruit)) return recruit.level().getGameTime() + Math.max(1, windupTicks);
         long now = recruit.level().getGameTime();
         VolleyState state = state(recruit.getGroup(), now);
@@ -79,7 +84,7 @@ public final class FormationVolleyManager {
     }
 
     @SubscribeEvent
-    public static void onServerStopped(ServerStoppedEvent event) {
+    public static synchronized void onServerStopped(ServerStoppedEvent event) {
         GROUPS.clear();
         lastCleanupAt = Long.MIN_VALUE;
     }

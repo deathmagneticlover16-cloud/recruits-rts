@@ -1,3 +1,16 @@
+Recruits: RTS Camera 0.24.16-server.1
+Large-army orders, thread-safe battle state and camera return fixes
+
+- Fixed the RoutedGroupManager.onLevelTick ArrayIndexOutOfBoundsException at its cause. Routing, morale, runtime-registry, formation, cavalry, wagon, smoke, projectile and death-sound state is now owned by the server thread: off-thread entity ticks, hurt, death and leave events hand mutations to a new ServerThreadGate queue, drained in order at server and level tick boundaries. Maps that worker threads may still read are concurrent, and routing saved data never touches DimensionDataStorage off-thread.
+- Recruit deaths no longer drain morale from every same-owner recruit within 64 blocks. The native per-death drain now applies only to the dead soldier's own group, so the annihilation of one unit no longer breaks its neighbours.
+- Large formations: slot assignment above 120 units uses recursive principal-axis bisection with exact Hungarian leaves instead of O(n³) assignment. Path scheduling budgets scale with the backlog, frontage width is capped at 256 blocks, ranks at 64, and order limits are raised (defaults 128 groups / 8192 recruits, hard caps 256 / 16384). Existing server config files keep their old values. Foot laggards catch up at up to 1.25× pace and riders at up to 1.06×.
+- Armor weight load is pooled per group for movement speed, so identically equipped soldiers no longer drift to very different paces.
+- Musketeers in large formations engage targets out to 64 blocks, and a long gun carried in the off hand moves to the main hand when combat is active or a threat is near.
+- Formation previews draw the server's final slot positions at the ordered facing, including while the group is still moving. Preview slot budgets are shared per group (6144 total, at least 96 per group) instead of fixed 192–384 caps, and the frontage preview trims to the same maximum width as the issued order.
+- Selection groups can be unbound from the selection popup (Unbind) or with Backspace during hotkey assignment.
+- X field camera: the return no longer passes through the player's head or keeps the third-person body visible too long. The motion lead was rebuilt so the camera moves slightly ahead of the player while walking and recentres when stopping or turning.
+- Network protocol is rts-camera-167 because FormationRouteSyncPacket now carries the ordered facing and final slot offsets. Source version and packaging references are 0.24.16-server.1.
+
 Recruits: RTS Camera 0.24.15-server.1
 Cinematic camera rendering, rivers and battlefield atmosphere
 

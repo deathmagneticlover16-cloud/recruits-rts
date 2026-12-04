@@ -1,5 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.compat;
 
+import java.util.concurrent.ConcurrentHashMap;
 import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -23,8 +24,8 @@ import java.util.UUID;
 /** Server-side scythe collision for the optional restored Combat Wagon. */
 @Mod.EventBusSubscriber(modid = RecruitsRTSCameraMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class TrottingWagonsCombatManager {
-    private static final Map<UUID, WeakReference<Entity>> WAGONS = new HashMap<>();
-    private static final Map<UUID, Set<UUID>> CONTACTS = new HashMap<>();
+    private static final Map<UUID, WeakReference<Entity>> WAGONS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Set<UUID>> CONTACTS = new ConcurrentHashMap<>();
 
     private TrottingWagonsCombatManager() {
     }

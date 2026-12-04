@@ -42,6 +42,46 @@ final class SelectionGroupManager {
         return true;
     }
 
+    /**
+     * Removes the selected groups from every numbered selection group (bundle) and clears their
+     * direct hotkeys. Bundles left empty are dissolved, freeing their number for reuse.
+     */
+    static boolean unbind(Collection<UUID> selected) {
+        if (selected == null || selected.isEmpty()) {
+            RTSCameraController.commanderStatus("Select the groups to unbind first.");
+            return false;
+        }
+        Set<UUID> ids = Set.copyOf(selected);
+        Set<Integer> touched = new java.util.TreeSet<>();
+        for (Map.Entry<Integer, LinkedHashSet<UUID>> entry : BUNDLES.entrySet()) {
+            if (entry.getValue().removeAll(ids)) touched.add(entry.getKey());
+        }
+        BUNDLES.entrySet().removeIf(entry -> entry.getValue().isEmpty());
+        boolean direct = DIRECT_HOTKEYS.entrySet().removeIf(entry -> ids.contains(entry.getValue()));
+        if (pendingDirectGroup != null && ids.contains(pendingDirectGroup)) pendingDirectGroup = null;
+        if (touched.isEmpty() && !direct) {
+            RTSCameraController.commanderStatus("The selected groups have no selection group or hotkey.");
+            return false;
+        }
+        StringBuilder message = new StringBuilder("Unbound");
+        if (!touched.isEmpty()) {
+            message.append(" from selection group");
+            if (touched.size() > 1) message.append('s');
+            for (int slot : touched) message.append(' ').append(display(slot));
+        }
+        if (direct) message.append(touched.isEmpty() ? " direct hotkey" : " and its direct hotkey");
+        RTSCameraController.commanderStatus(message.append('.').toString());
+        return true;
+    }
+
+    static boolean hasBinding(Collection<UUID> selected) {
+        if (selected == null || selected.isEmpty()) return false;
+        for (UUID id : selected) {
+            if (bundleSlot(id) != 0 || DIRECT_HOTKEYS.containsValue(id)) return true;
+        }
+        return false;
+    }
+
     static void beginDirectAssignment(Collection<UUID> selected) {
         if (selected == null || selected.size() != 1) {
             RTSCameraController.commanderStatus("Select exactly one group before assigning a hotkey.");
@@ -49,6 +89,7 @@ final class SelectionGroupManager {
         }
         pendingDirectGroup = selected.iterator().next();
         RTSCameraController.commanderStatus("Press an unused key, or Backspace to unbind this group.");
+        // (Backspace also removes the group from its numbered selection group.)
     }
 
     static boolean awaitingHotkey() {
@@ -58,11 +99,10 @@ final class SelectionGroupManager {
     static boolean handleKeyPress(int key, int scanCode) {
         if (pendingDirectGroup != null) {
             if (key == GLFW.GLFW_KEY_BACKSPACE) {
-                boolean removed = DIRECT_HOTKEYS.entrySet().removeIf(
-                        entry -> entry.getValue().equals(pendingDirectGroup));
+                // Backspace unbinds everything for this group: direct key and bundle number.
+                UUID group = pendingDirectGroup;
                 pendingDirectGroup = null;
-                RTSCameraController.commanderStatus(removed
-                        ? "Group hotkey removed." : "This group had no direct hotkey.");
+                unbind(Set.of(group));
                 return true;
             }
             if (key == GLFW.GLFW_KEY_ESCAPE) {

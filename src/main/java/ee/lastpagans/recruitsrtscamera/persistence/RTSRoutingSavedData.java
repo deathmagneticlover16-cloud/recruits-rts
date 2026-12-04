@@ -7,22 +7,67 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.phys.Vec3;
 
+import net.minecraft.server.MinecraftServer;
+
 import java.util.Collection;
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Pending tactical escapes, including members whose chunks are currently unloaded. */
+/**
+ * Pending tactical escapes, including members whose chunks are currently unloaded.
+ *
+ * <p>Ownership: only the server thread mutates this data. Reads ({@link #member},
+ * {@link #containsGroup}, {@link #group}) are safe from any thread because routing checks run
+ * inside Recruit target searches and goal ticks that performance mods may execute on worker
+ * threads. Off-thread callers never touch {@code DimensionDataStorage}; they read the instance
+ * cached by the last server-thread lookup.</p>
+ */
 public final class RTSRoutingSavedData extends SavedData {
     private static final String NAME = "recruits_rts_camera_routing";
-    private final Map<UUID, Rout> groups = new HashMap<>();
-    private final Map<UUID, Rout> members = new HashMap<>();
+    private static volatile Cached cached;
+    private static final RTSRoutingSavedData EMPTY = new RTSRoutingSavedData();
+    private final Map<UUID, Rout> groups = new ConcurrentHashMap<>();
+    private final Map<UUID, Rout> members = new ConcurrentHashMap<>();
 
     public static RTSRoutingSavedData get(ServerLevel level) {
-        return level.getServer().overworld().getDataStorage().computeIfAbsent(
+        MinecraftServer server = level.getServer();
+        Cached current = cached;
+        if (current != null && current.server == server) return current.data;
+        if (!server.isSameThread()) {
+            // DimensionDataStorage is a plain HashMap: never load from a worker thread. Until the
+            // server thread has resolved the data once, nothing can be routing anyway.
+            return EMPTY;
+        }
+        RTSRoutingSavedData data = server.overworld().getDataStorage().computeIfAbsent(
                 RTSRoutingSavedData::load, RTSRoutingSavedData::new, NAME);
+        cached = new Cached(server, data);
+        return data;
+    }
+
+    /** Called on server stop so a later integrated-server world never sees stale routes. */
+    public static void forget() {
+        cached = null;
+    }
+
+    private static volatile boolean ownershipWarned;
+
+    /**
+     * The backing collections are concurrent, so a stray off-thread write cannot corrupt them,
+     * but it still breaks ordering guarantees. Report the first offender loudly instead of
+     * crashing a live battle; every known caller is routed through ServerThreadGate.
+     */
+    private static void requireOwner() {
+        MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+        if (server != null && !server.isSameThread() && !ownershipWarned) {
+            ownershipWarned = true;
+            ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod.LOGGER.error(
+                    "RTS routing data mutated off the server thread; please report this stack trace",
+                    new IllegalStateException(Thread.currentThread().getName()));
+        }
     }
 
     public Rout member(UUID id) { return members.get(id); }
@@ -31,6 +76,8 @@ public final class RTSRoutingSavedData extends SavedData {
     public Collection<Rout> groups() { return Set.copyOf(groups.values()); }
 
     public Rout begin(UUID groupId, UUID ownerId, Collection<UUID> ids, Vec3 direction) {
+        if (this == EMPTY) return null;
+        requireOwner();
         Rout rout = groups.computeIfAbsent(groupId, id -> new Rout(id, ownerId, direction));
         for (UUID id : ids) {
             if (id == null) continue;
@@ -42,6 +89,8 @@ public final class RTSRoutingSavedData extends SavedData {
     }
 
     public void removeMember(UUID id) {
+        if (this == EMPTY) return;
+        requireOwner();
         Rout rout = members.remove(id);
         if (rout == null) return;
         rout.members.remove(id);
@@ -50,6 +99,7 @@ public final class RTSRoutingSavedData extends SavedData {
     }
 
     public void beginRally(UUID groupId, Vec3 center, long gameTime) {
+        requireOwner();
         Rout rout = groups.get(groupId);
         if (rout == null) return;
         rout.rallying = true;
@@ -59,11 +109,13 @@ public final class RTSRoutingSavedData extends SavedData {
     }
 
     public Set<UUID> finishGroup(UUID groupId) {
+        requireOwner();
         Rout rout = groups.remove(groupId);
         if (rout == null) return Set.of();
-        for (UUID member : rout.members) members.remove(member, rout);
+        Set<UUID> finished = rout.members();
+        for (UUID member : finished) members.remove(member, rout);
         setDirty();
-        return Set.copyOf(rout.members);
+        return finished;
     }
 
     public static RTSRoutingSavedData load(CompoundTag root) {
@@ -102,7 +154,7 @@ public final class RTSRoutingSavedData extends SavedData {
             row.putDouble("rz", rout.rallyCenter.z);
             row.putLong("rallyStarted", rout.rallyStarted);
             ListTag ids = new ListTag();
-            for (UUID id : rout.members) {
+            for (UUID id : rout.members()) {
                 CompoundTag member = new CompoundTag();
                 member.putUUID("id", id);
                 ids.add(member);
@@ -118,12 +170,16 @@ public final class RTSRoutingSavedData extends SavedData {
         public final UUID groupId;
         public final UUID ownerId;
         public final Vec3 direction;
-        private final Set<UUID> members = new LinkedHashSet<>();
-        public boolean rallying;
-        public Vec3 rallyCenter = Vec3.ZERO;
-        public long rallyStarted;
+        private final Set<UUID> members = Collections.synchronizedSet(new LinkedHashSet<>());
+        public volatile boolean rallying;
+        public volatile Vec3 rallyCenter = Vec3.ZERO;
+        public volatile long rallyStarted;
 
-        public Set<UUID> members() { return Set.copyOf(members); }
+        public Set<UUID> members() {
+            synchronized (members) {
+                return Set.copyOf(members);
+            }
+        }
 
         private Rout(UUID groupId, UUID ownerId, Vec3 direction) {
             this.groupId = groupId;
@@ -131,4 +187,6 @@ public final class RTSRoutingSavedData extends SavedData {
             this.direction = direction;
         }
     }
+
+    private record Cached(MinecraftServer server, RTSRoutingSavedData data) { }
 }
