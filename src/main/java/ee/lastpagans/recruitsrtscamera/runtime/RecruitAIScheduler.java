@@ -65,8 +65,14 @@ public final class RecruitAIScheduler {
         long globalDeadline = workStarted + SERVER_TICK_WORK_BUDGET_NANOS;
         EnumMap<WorkType, Integer> budgets = new EnumMap<>(WorkType.class);
         boolean budgeted = RTSServerConfig.AI_SCHEDULER.get();
-        budgets.put(WorkType.FORMATION_PATH, budgeted ? RTSServerConfig.FORMATION_PATHS_PER_TICK.get() : Integer.MAX_VALUE);
-        budgets.put(WorkType.AGENT_PATH, budgeted ? RTSServerConfig.AGENT_PATHS_PER_TICK.get() : Integer.MAX_VALUE);
+        // Count budgets scale with the backlog. A fixed 3 formation routes per tick meant the
+        // 40th group of a large army waited seconds for its first route and stood frozen while
+        // the rest marched. The wall-clock deadline below remains the real safety limit.
+        EnumMap<WorkType, Integer> backlog = backlogByType();
+        budgets.put(WorkType.FORMATION_PATH, budgeted ? adaptive(RTSServerConfig.FORMATION_PATHS_PER_TICK.get(),
+                backlog.getOrDefault(WorkType.FORMATION_PATH, 0), 6) : Integer.MAX_VALUE);
+        budgets.put(WorkType.AGENT_PATH, budgeted ? adaptive(RTSServerConfig.AGENT_PATHS_PER_TICK.get(),
+                backlog.getOrDefault(WorkType.AGENT_PATH, 0), 8) : Integer.MAX_VALUE);
         budgets.put(WorkType.PERCEPTION, budgeted ? 32 : Integer.MAX_VALUE);
         budgets.put(WorkType.MAINTENANCE, budgeted ? 32 : Integer.MAX_VALUE);
         int criticalGuard = 256;
@@ -109,6 +115,19 @@ public final class RecruitAIScheduler {
         if (QUEUES.values().stream().anyMatch(queue -> !queue.isEmpty())) {
             RecruitRuntimeMetrics.SCHEDULER_OVERRUNS.increment();
         }
+    }
+
+    /** Drain the backlog within about {@code ticks} ticks, never below the configured floor. */
+    private static int adaptive(int configured, int queued, int ticks) {
+        return Math.max(configured, (int) Math.ceil(queued / (double) Math.max(1, ticks)));
+    }
+
+    private static EnumMap<WorkType, Integer> backlogByType() {
+        EnumMap<WorkType, Integer> counts = new EnumMap<>(WorkType.class);
+        for (ArrayDeque<Work> queue : QUEUES.values()) {
+            for (Work work : queue) counts.merge(work.key.type, 1, Integer::sum);
+        }
+        return counts;
     }
 
     @SubscribeEvent

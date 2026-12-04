@@ -1,5 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.compat;
 
+import java.util.concurrent.ConcurrentHashMap;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.BowmanEntity;
 import com.talhanation.recruits.entities.CrossBowmanEntity;
@@ -46,8 +47,8 @@ public final class TrottingWagonsDrivingManager {
     private static final String VIRTUAL_WHIP = "RecruitsRTSVirtualWhip";
     private static final double BOARD_RANGE = 24.0D;
     private static final double ARRIVAL_DISTANCE = 1.35D;
-    private static final Map<UUID, DriveOrder> ORDERS = new HashMap<>();
-    private static final Map<UUID, WeakReference<Entity>> CREW_WAGONS = new HashMap<>();
+    private static final Map<UUID, DriveOrder> ORDERS = new ConcurrentHashMap<>();
+    private static final Map<UUID, WeakReference<Entity>> CREW_WAGONS = new ConcurrentHashMap<>();
 
     private TrottingWagonsDrivingManager() { }
 

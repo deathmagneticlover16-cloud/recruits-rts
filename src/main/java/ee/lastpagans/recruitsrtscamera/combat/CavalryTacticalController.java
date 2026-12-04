@@ -1,5 +1,7 @@
 package ee.lastpagans.recruitsrtscamera.combat;
 
+import ee.lastpagans.recruitsrtscamera.runtime.ServerThreadGate;
+import java.util.concurrent.ConcurrentHashMap;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.util.AttackUtil;
 import com.talhanation.recruits.util.FormationUtils;
@@ -30,7 +32,7 @@ import java.util.*;
 /** Committed cavalry manoeuvres above vanilla terrain navigation; no teleport or velocity steering. */
 @Mod.EventBusSubscriber(modid = RecruitsRTSCameraMod.MOD_ID)
 public final class CavalryTacticalController {
-    private static final Map<UUID, State> STATES = new HashMap<>();
+    private static final Map<UUID, State> STATES = new ConcurrentHashMap<>();
     private static final double MELEE_REPOSITION_SPEED = 0.68D;
     private static final double MELEE_CATCHUP_SPEED = 0.82D;
     private CavalryTacticalController() {}
@@ -87,7 +89,8 @@ public final class CavalryTacticalController {
                 deactivate(s.rider);
     }
     @SubscribeEvent public static void onLeave(EntityLeaveLevelEvent event) {
-        if (!event.getLevel().isClientSide && event.getEntity() instanceof AbstractRecruitEntity rider) deactivate(rider);
+        if (!event.getLevel().isClientSide && event.getEntity() instanceof AbstractRecruitEntity rider)
+            ServerThreadGate.defer(event.getLevel(), () -> deactivate(rider));
     }
     @SubscribeEvent public static void onStartTracking(PlayerEvent.StartTracking event) {
         if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)

@@ -1,5 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.combat;
 
+import ee.lastpagans.recruitsrtscamera.compat.TroopEquipmentCompat;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.IRangedRecruit;
 import com.talhanation.recruits.entities.SiegeEngineerEntity;
@@ -36,7 +37,7 @@ public final class TacticalCombatManager {
     private static final Map<UUID, AutomaticTarget> AUTOMATIC_TARGETS = new ConcurrentHashMap<>();
     private static final UUID CHARGE_SPEED = UUID.fromString("e238b2c5-1c46-4aef-83de-e2cf59a920ee");
     public static final int CHARGE_ORDER_TICKS = 20 * 30;
-    private static final Map<UUID, ShockWindow> LAST_CHARGE_SHOCK = new HashMap<>();
+    private static final Map<UUID, ShockWindow> LAST_CHARGE_SHOCK = new ConcurrentHashMap<>();
     private TacticalCombatManager() {}
     private record Lease(AbstractRecruitEntity recruit, UUID group, LivingEntity target, long expires) {}
     private record AutomaticTarget(LivingEntity target, long expires) {}
@@ -74,7 +75,7 @@ public final class TacticalCombatManager {
     public static void clearAutomaticTarget(AbstractRecruitEntity recruit) {
         if (recruit != null) AUTOMATIC_TARGETS.remove(recruit.getUUID());
     }
-    private static LivingEntity automaticTarget(AbstractRecruitEntity recruit) {
+    public static LivingEntity automaticTarget(AbstractRecruitEntity recruit) {
         if (recruit == null) return null;
         AutomaticTarget lease = AUTOMATIC_TARGETS.get(recruit.getUUID());
         if (lease == null) return null;
@@ -268,13 +269,30 @@ public final class TacticalCombatManager {
         if (recruit.getTarget() != nearest) recruit.setTarget(nearest);
     }
 
+    /** Bows/crossbows keep the historical 48-block passive reach. */
+    private static final double DEFAULT_PASSIVE_RANGE = 48.0D;
+    /**
+     * Musketmod long guns: Villager Recruits' own musket goal engages out to ~59-67 blocks and
+     * gives musketeers a 64-block follow range. The old flat 48-block cap overrode native
+     * targeting, so every musketeer whose nearest enemy sat 48-64 blocks away (typically the
+     * rear half of a deep firing line) was actively stripped of its target and never fired.
+     */
+    private static final double MUSKET_PASSIVE_RANGE = 64.0D;
+
+    static double passiveEngagementRange(AbstractRecruitEntity recruit) {
+        boolean musket = TroopEquipmentCompat.isMusketGun(recruit.getMainHandItem())
+                || TroopEquipmentCompat.isMusketGun(recruit.getOffhandItem()); // rested long gun
+        double cap = musket ? MUSKET_PASSIVE_RANGE : DEFAULT_PASSIVE_RANGE;
+        return Math.max(8.0D, Math.min(cap, recruit.getAttributeValue(Attributes.FOLLOW_RANGE)));
+    }
+
     private static LivingEntity nearestAutomaticTarget(AbstractRecruitEntity recruit) {
         if (!(recruit.level() instanceof ServerLevel level)) return null;
-        double range = Math.max(8.0D, Math.min(48.0D, recruit.getAttributeValue(Attributes.FOLLOW_RANGE)));
+        double range = passiveEngagementRange(recruit);
         LivingEntity nearest = null;
         double nearestDistance = range * range;
         for (LivingEntity candidate : level.getEntitiesOfClass(LivingEntity.class,
-                recruit.getBoundingBox().inflate(range, Math.min(12.0D, range), range), candidate ->
+                recruit.getBoundingBox().inflate(range, Math.min(16.0D, range * 0.25D), range), candidate ->
                         RecruitTargetingRules.mayAutomaticallyTarget(recruit, candidate)
                                 && recruit.hasLineOfSight(candidate))) {
             double distance = recruit.distanceToSqr(candidate);

@@ -86,10 +86,10 @@ public final class RTSServerConfig {
                 .defineInRange("maxRouteWaypoints", 16, 2, 32);
         MAX_GROUPS_PER_ORDER = BUILDER
                 .comment("Maximum selected Recruits groups resolved by one RTS order. Large private-server battles need more than the old hardcoded 16.")
-                .defineInRange("maxGroupsPerOrder", 64, 16, 128);
+                .defineInRange("maxGroupsPerOrder", 128, 16, 256);
         MAX_RECRUITS_PER_ORDER = BUILDER
                 .comment("Maximum loaded owned recruits resolved by one RTS order. If reached, the order is rejected rather than silently truncating the army.")
-                .defineInRange("maxRecruitsPerOrder", 2048, 512, 4096);
+                .defineInRange("maxRecruitsPerOrder", 8192, 512, 16384);
         BUILDER.pop();
 
         BUILDER.push("hiddenness");
@@ -130,11 +130,11 @@ public final class RTSServerConfig {
                 .comment("Wake a formation and raise available shields when hostile projectiles enter its corridor or hit a member.")
                 .define("projectileAwareness", true);
         FORMATION_PATHS_PER_TICK = BUILDER
-                .comment("Maximum new shared formation routes calculated during one server tick.")
-                .defineInRange("formationPathsPerTick", 3, 1, 32);
+                .comment("Minimum new shared formation routes calculated per server tick; scales up automatically with the backlog under the 8 ms tick budget.")
+                .defineInRange("formationPathsPerTick", 6, 1, 64);
         AGENT_PATHS_PER_TICK = BUILDER
-                .comment("Maximum local recruit recovery routes calculated during one server tick.")
-                .defineInRange("agentPathsPerTick", 10, 1, 128);
+                .comment("Minimum local recruit recovery routes calculated per server tick; scales up automatically with the backlog under the 8 ms tick budget.")
+                .defineInRange("agentPathsPerTick", 24, 1, 256);
         BUILDER.pop();
 
         BUILDER.push("formationRecovery");

@@ -12,13 +12,21 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-/** Server-authoritative remaining formation route used by the commander hover preview. */
+/**
+ * Server-authoritative remaining formation route used by the commander hover preview.
+ * {@code finalSlots} (nullable: unchanged since the last sync) are the exact end-state slots
+ * the group forms at its destination, facing {@code facing}.
+ */
 public record FormationRouteSyncPacket(UUID groupId, Vec3 center, Vec3 destination,
-                                       List<Vec3> waypoints, boolean moving) {
+                                       List<Vec3> waypoints, boolean moving,
+                                       float facing, List<Vec3> finalSlots) {
     private static final int MAX_POINTS = 256;
+    public static final int MAX_SLOTS = 4096;
 
     public FormationRouteSyncPacket {
         waypoints = List.copyOf(waypoints.subList(0, Math.min(MAX_POINTS, waypoints.size())));
+        finalSlots = finalSlots == null ? null
+                : List.copyOf(finalSlots.subList(0, Math.min(MAX_SLOTS, finalSlots.size())));
     }
 
     public static void encode(FormationRouteSyncPacket packet, FriendlyByteBuf buffer) {
@@ -28,6 +36,17 @@ public record FormationRouteSyncPacket(UUID groupId, Vec3 center, Vec3 destinati
         buffer.writeBoolean(packet.moving);
         buffer.writeVarInt(packet.waypoints.size());
         for (Vec3 point : packet.waypoints) writeVec(buffer, point);
+        buffer.writeFloat(packet.facing);
+        buffer.writeBoolean(packet.finalSlots != null);
+        if (packet.finalSlots != null) {
+            // Relative float offsets: 12 bytes per slot instead of 24.
+            buffer.writeVarInt(packet.finalSlots.size());
+            for (Vec3 slot : packet.finalSlots) {
+                buffer.writeFloat((float) (slot.x - packet.destination.x));
+                buffer.writeFloat((float) (slot.y - packet.destination.y));
+                buffer.writeFloat((float) (slot.z - packet.destination.z));
+            }
+        }
     }
 
     public static FormationRouteSyncPacket decode(FriendlyByteBuf buffer) {
@@ -38,14 +57,24 @@ public record FormationRouteSyncPacket(UUID groupId, Vec3 center, Vec3 destinati
         int declared = Math.max(0, Math.min(MAX_POINTS, buffer.readVarInt()));
         List<Vec3> points = new ArrayList<>(declared);
         for (int i = 0; i < declared; i++) points.add(readVec(buffer));
-        return new FormationRouteSyncPacket(groupId, center, destination, points, moving);
+        float facing = buffer.readFloat();
+        List<Vec3> slots = null;
+        if (buffer.readBoolean()) {
+            int count = Math.max(0, Math.min(MAX_SLOTS, buffer.readVarInt()));
+            slots = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                slots.add(destination.add(buffer.readFloat(), buffer.readFloat(), buffer.readFloat()));
+            }
+        }
+        return new FormationRouteSyncPacket(groupId, center, destination, points, moving, facing, slots);
     }
 
     public static void handle(FormationRouteSyncPacket packet, Supplier<NetworkEvent.Context> supplier) {
         NetworkEvent.Context context = supplier.get();
         context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
                 RTSCameraController.applyFormationRouteSync(
-                        packet.groupId, packet.center, packet.destination, packet.waypoints, packet.moving)));
+                        packet.groupId, packet.center, packet.destination, packet.waypoints, packet.moving,
+                        packet.facing, packet.finalSlots)));
         context.setPacketHandled(true);
     }
 

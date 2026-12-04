@@ -1,5 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.combat;
 
+import java.util.concurrent.ConcurrentHashMap;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.IRangedRecruit;
 import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
@@ -45,9 +46,11 @@ public final class CavalryCombatManager {
     private static final UUID MOUNT_HEALTH_ID = UUID.fromString("a7d39069-9e55-4ae3-a511-d36715156c92");
     private static final double MOUNT_HEALTH_BONUS = 0.75D;
     private static final double MAX_MOUNTED_SPEED_MULTIPLIER = 1.25D;
-    private static final Map<UUID, RiderState> RIDERS = new HashMap<>();
-    private static final Map<UUID, ShockWindow> LAST_SHOCK = new HashMap<>();
-    private static final Map<UUID, Long> LAST_PRESSURE = new HashMap<>();
+    // Concurrent: damage events can fire inside worker-thread entity ticks. Morale effects are
+    // replayed on the server thread by BattleMechanicsManager.adjustGroupMorale.
+    private static final Map<UUID, RiderState> RIDERS = new ConcurrentHashMap<>();
+    private static final Map<UUID, ShockWindow> LAST_SHOCK = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> LAST_PRESSURE = new ConcurrentHashMap<>();
 
     private CavalryCombatManager() { }
 

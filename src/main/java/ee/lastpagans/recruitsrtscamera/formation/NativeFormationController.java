@@ -1,5 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.formation;
 
+import ee.lastpagans.recruitsrtscamera.runtime.ServerThreadGate;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
 import ee.lastpagans.recruitsrtscamera.animation.CommanderAnimationHints;
@@ -356,8 +357,12 @@ public final class NativeFormationController {
 
     @SubscribeEvent
     public static void onRecruitDeath(LivingDeathEvent event) {
-        if (!(event.getEntity() instanceof AbstractRecruitEntity recruit)) return;
-        UUID id = recruit.getUUID();
+        if (!(event.getEntity() instanceof AbstractRecruitEntity recruit) || recruit.level().isClientSide) return;
+        ServerThreadGate.defer(recruit.level(), () -> forgetMember(recruit.getUUID()));
+    }
+
+    /** Server thread only: STATES and its per-member maps are owned by the formation tick. */
+    private static void forgetMember(UUID id) {
         for (State state : STATES.values()) {
             MountControl mountControl = state.mountControls.remove(id);
             if (mountControl != null) mountControl.release();
@@ -537,11 +542,10 @@ public final class NativeFormationController {
             // Legitimate stairs and ledges spread a formation across several Y levels.
             // Cohesion and catch-up are horizontal responsibilities; terrain traversal
             // handles height independently and must not mark an entire group insubordinate.
-            double catchUpScale = mountedMember
-                    ? slotError > 4.0D * 4.0D ? 1.025D
-                    : slotError > 0.85D * 0.85D ? 1.015D : 1.0D
-                    : slotError > 4.0D * 4.0D ? 1.05D
-                    : slotError > 1.55D * 1.55D ? 1.025D : 1.0D;
+            // Continuous catch-up: a soldier 8+ blocks out of slot can actually close the gap.
+            // The old 1.05x ceiling could never outrun a 0.68x-paced anchor plus any personal
+            // slowdown, so large formations accumulated permanent stragglers.
+            double catchUpScale = catchUpScale(Math.sqrt(slotError), mountedMember);
             recruit.setHoldPos(desired);
             RecruitRuntimeRegistry.claimFormation(recruit, desired, state.velocity);
             boolean arrived = drive(level, recruit, mover, desired, agent, columnTransit,
@@ -655,8 +659,29 @@ public final class NativeFormationController {
                 || remaining.get(remaining.size() - 1).distanceToSqr(routeEnd) > 0.25D)) {
             remaining.add(routeEnd);
         }
+        // Final end-state slots, so the commander preview shows the formation the group will
+        // form at its destination rather than its current (possibly scattered) relative shape.
+        // Sent only when the end state changes, plus a slow refresh for late subscribers.
+        List<Vec3> finalSlots = null;
+        Vec3 slotCenter = effectiveDestination(state);
+        if (travelling && (state.lastSlotSyncDestination == null
+                || state.lastSlotSyncDestination.distanceToSqr(slotCenter) > 0.04D
+                || state.lastSlotSyncHeading != state.heading
+                || state.lastSlotSyncCount != state.offsets.size()
+                || now - state.lastSlotSyncAt >= 100L)) {
+            finalSlots = new ArrayList<>(Math.min(state.offsets.size(), FormationRouteSyncPacket.MAX_SLOTS));
+            for (FormationSlotMath.Offset offset : state.offsets.values()) {
+                if (finalSlots.size() >= FormationRouteSyncPacket.MAX_SLOTS) break;
+                finalSlots.add(worldSlot(slotCenter, state.heading, offset));
+            }
+            state.lastSlotSyncDestination = slotCenter;
+            state.lastSlotSyncHeading = state.heading;
+            state.lastSlotSyncCount = state.offsets.size();
+            state.lastSlotSyncAt = now;
+        }
         RTSCameraNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> owner),
-                new FormationRouteSyncPacket(state.groupId, state.center, state.destination, remaining, travelling));
+                new FormationRouteSyncPacket(state.groupId, state.center, state.destination, remaining, travelling,
+                        state.heading, finalSlots));
         state.lastRouteSyncAt = now;
         state.lastSyncedMoving = travelling;
     }
@@ -729,6 +754,16 @@ public final class NativeFormationController {
             if (TacticalPathfinder.requiresColumn(level, mover, point)) return true;
         }
         return false;
+    }
+
+    static double catchUpScale(double slotDistance, boolean mounted) {
+        if (mounted) {
+            // MountedFormationMotion clamps to 1.06 to avoid the old lateral cavalry drift.
+            if (slotDistance <= 0.85D) return 1.0D;
+            return 1.0D + 0.06D * Math.min(1.0D, (slotDistance - 0.85D) / 7.0D);
+        }
+        if (slotDistance <= 1.55D) return 1.0D;
+        return 1.0D + 0.25D * Math.min(1.0D, (slotDistance - 1.55D) / 6.5D);
     }
 
     private static boolean drive(
@@ -1322,6 +1357,10 @@ public final class NativeFormationController {
         long nextRouteAt;
         long lastRouteSyncAt = Long.MIN_VALUE;
         boolean lastSyncedMoving;
+        Vec3 lastSlotSyncDestination;
+        float lastSlotSyncHeading;
+        int lastSlotSyncCount;
+        long lastSlotSyncAt = Long.MIN_VALUE;
         float slotHeading;
         double cohesionScale = 0.20D;
         double pendingRouteDistance;

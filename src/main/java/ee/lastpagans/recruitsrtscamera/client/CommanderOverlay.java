@@ -221,6 +221,9 @@ public final class CommanderOverlay {
                     && RTSCommandFacade.selectedGroupCount() == 1) {
                 RTSCommandFacade.beginGroupHotkeyAssignment();
                 selectionMenuOpen = false;
+            } else if (choices.get(2).contains(mouseX, mouseY) && RTSCommandFacade.selectionHasBinding()) {
+                RTSCommandFacade.unbindSelectionGroups();
+                selectionMenuOpen = false;
             }
             return true;
         }
@@ -870,7 +873,7 @@ public final class CommanderOverlay {
     }
 
     private static Bounds selectionPopupBounds(Layout layout) {
-        int width = 45;
+        int width = 66;
         int height = 24;
         int x1 = layout.selectionGroupButton().x1();
         int y2 = layout.selectionGroupButton().y1();
@@ -881,7 +884,8 @@ public final class CommanderOverlay {
         Bounds popup = selectionPopupBounds(layout);
         return List.of(
                 new Bounds(popup.x1() + 3, popup.y1() + 3, popup.x1() + 21, popup.y2() - 3),
-                new Bounds(popup.x1() + 24, popup.y1() + 3, popup.x2() - 3, popup.y2() - 3)
+                new Bounds(popup.x1() + 24, popup.y1() + 3, popup.x1() + 42, popup.y2() - 3),
+                new Bounds(popup.x1() + 45, popup.y1() + 3, popup.x2() - 3, popup.y2() - 3)
         );
     }
 
@@ -893,12 +897,14 @@ public final class CommanderOverlay {
         for (int i = 0; i < choices.size(); i++) {
             Bounds row = choices.get(i);
             boolean enabled = i == 0 ? RTSCommandFacade.selectedGroupCount() > 0
-                    : RTSCommandFacade.selectedGroupCount() == 1;
+                    : i == 1 ? RTSCommandFacade.selectedGroupCount() == 1
+                    : RTSCommandFacade.selectionHasBinding();
             boolean hovered = enabled && row.contains(guiMouseX(), guiMouseY());
             graphics.fill(row.x1(), row.y1(), row.x2(), row.y2(), hovered ? 0xCC3A3934 : 0xAA24231F);
             drawBorder(graphics, row, enabled ? (hovered ? GOLD : 0xFF777166) : 0xFF4D4A43);
             graphics.renderItem(new net.minecraft.world.item.ItemStack(i == 0
-                    ? net.minecraft.world.item.Items.BUNDLE : net.minecraft.world.item.Items.TRIPWIRE_HOOK),
+                    ? net.minecraft.world.item.Items.BUNDLE : i == 1 ? net.minecraft.world.item.Items.TRIPWIRE_HOOK
+                    : net.minecraft.world.item.Items.SHEARS),
                     row.x1() + 1, row.y1() + 1);
         }
         if (choices.get(0).contains(guiMouseX(), guiMouseY())) {
@@ -909,6 +915,11 @@ public final class CommanderOverlay {
                     RTSCommandFacade.selectedGroupCount() == 1
                             ? "Press an unused key to assign it; Backspace removes its hotkey."
                             : "Select exactly one group first.");
+        } else if (choices.get(2).contains(guiMouseX(), guiMouseY())) {
+            renderCommandTooltip(graphics, "Unbind",
+                    RTSCommandFacade.selectionHasBinding()
+                            ? "Removes the selected groups from their numbered selection group and hotkey."
+                            : "The selected groups have no selection group or hotkey.");
         }
     }
 

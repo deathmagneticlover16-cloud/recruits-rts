@@ -1,5 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.effects;
 
+import ee.lastpagans.recruitsrtscamera.runtime.ServerThreadGate;
 import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
 import ee.lastpagans.recruitsrtscamera.compat.LivingWindCompat;
 import ee.lastpagans.recruitsrtscamera.registry.RTSParticles;
@@ -45,8 +46,10 @@ public final class BlackPowderSmokeManager {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
         Entity projectile = event.getEntity();
         String type = projectile.getClass().getName();
-        if (MUSKET_BULLET.equals(type)) musket(level, projectile);
-        else if (CANNONBALL.equals(type)) cannon(level, projectile);
+        // Smoke clouds are a shared server-owned list; shots fired from worker-thread entity
+        // ticks are replayed on the server thread.
+        if (MUSKET_BULLET.equals(type)) ServerThreadGate.defer(level, () -> musket(level, projectile));
+        else if (CANNONBALL.equals(type)) ServerThreadGate.defer(level, () -> cannon(level, projectile));
     }
 
     @SubscribeEvent
@@ -54,6 +57,10 @@ public final class BlackPowderSmokeManager {
         Entity projectile = event.getProjectile();
         if (!(projectile.level() instanceof ServerLevel level)
                 || !CANNONBALL.equals(projectile.getClass().getName())) return;
+        ServerThreadGate.defer(level, () -> impact(level, projectile));
+    }
+
+    private static void impact(ServerLevel level, Entity projectile) {
         long now = level.getGameTime();
         Long previous = RECENT_IMPACTS.put(projectile.getUUID(), now);
         if (previous != null && now - previous < 5L) return;

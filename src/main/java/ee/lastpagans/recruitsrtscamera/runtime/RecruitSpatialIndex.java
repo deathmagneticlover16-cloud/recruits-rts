@@ -15,12 +15,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** One immutable, position-correct recruit grid per level/tick for all proximity consumers. */
 @Mod.EventBusSubscriber(modid = RecruitsRTSCameraMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class RecruitSpatialIndex {
     private static final int CELL_SIZE = 8;
-    private static final Map<ServerLevel, Snapshot> SNAPSHOTS = new HashMap<>();
+    /** Immutable per-tick snapshots; concurrent because goal ticks may run on worker threads. */
+    private static final Map<ServerLevel, Snapshot> SNAPSHOTS = new ConcurrentHashMap<>();
 
     private RecruitSpatialIndex() { }
 

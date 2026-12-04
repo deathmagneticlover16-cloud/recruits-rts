@@ -16,6 +16,7 @@ import ee.lastpagans.recruitsrtscamera.formation.CustomFormationExecutor;
 import ee.lastpagans.recruitsrtscamera.mixin.MobGoalAccess;
 import ee.lastpagans.recruitsrtscamera.movement.RTSMovementBoostManager;
 import ee.lastpagans.recruitsrtscamera.persistence.RTSRoutingSavedData;
+import ee.lastpagans.recruitsrtscamera.runtime.ServerThreadGate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -46,21 +47,37 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Routed groups retreat, then either rally under friendly numerical support or desert. */
+/**
+ * Routed groups retreat, then either rally under friendly numerical support or desert.
+ *
+ * <p>Threading: all routing state ({@link #ACTIVE}, {@link RTSRoutingSavedData}, escape goals)
+ * is owned by the server thread. Living ticks, deaths and unloads that a performance mod fires
+ * on worker threads only read state; their mutations are queued through
+ * {@link ServerThreadGate} and replayed on the server thread before the next routing pass.
+ * The 0.24.15 crash (ArrayIndexOutOfBounds in onLevelTick) was a worker-thread
+ * {@code ACTIVE.put} resizing the HashMap while the server thread copied its values.</p>
+ */
 @Mod.EventBusSubscriber(modid = RecruitsRTSCameraMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class RoutedGroupManager {
     private static final String KEY = "RecruitsRTSCameraRout";
     private static final double ESCAPE_SPEED = 1.0D;
     private static final int ESCAPE_REPATH_TICKS = 10;
-    private static final Map<UUID, EscapeGoal> ACTIVE = new HashMap<>();
+    /** Written only on the server thread; concurrent so worker-thread reads stay consistent. */
+    private static final Map<UUID, EscapeGoal> ACTIVE = new ConcurrentHashMap<>();
+    /** Recruits whose off-thread living tick already queued one server-thread enforcement. */
+    private static final Set<UUID> ENFORCE_QUEUED = ConcurrentHashMap.newKeySet();
 
     private RoutedGroupManager() { }
 
     public static boolean isRouting(AbstractRecruitEntity recruit) {
         if (recruit == null || !(recruit.level() instanceof ServerLevel level)) return false;
-        return recruit.getPersistentData().contains(KEY)
-                || RTSRoutingSavedData.get(level).member(recruit.getUUID()) != null;
+        UUID id = recruit.getUUID();
+        if (RTSRoutingSavedData.get(level).member(id) != null || ACTIVE.containsKey(id)) return true;
+        // The entity NBT marker only matters for stale cleanup, which enforce() performs on the
+        // server thread. Never read another entity's CompoundTag from a worker thread.
+        return ServerThreadGate.onServerThread(level) && recruit.getPersistentData().contains(KEY);
     }
 
     public static boolean isGroupRouting(UUID id) {
@@ -77,6 +94,11 @@ public final class RoutedGroupManager {
 
     public static void begin(ServerLevel level, UUID groupId, UUID ownerId,
                              List<AbstractRecruitEntity> loaded) {
+        if (!ServerThreadGate.onServerThread(level)) {
+            List<AbstractRecruitEntity> copy = List.copyOf(loaded);
+            ServerThreadGate.later(() -> begin(level, groupId, ownerId, copy));
+            return;
+        }
         if (RTSRoutingSavedData.get(level).containsGroup(groupId)) return;
         Set<UUID> members = new LinkedHashSet<>();
         RecruitsGroup nativeGroup = RecruitEvents.recruitsGroupsManager == null ? null
@@ -104,15 +126,32 @@ public final class RoutedGroupManager {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onLivingTick(LivingEvent.LivingTickEvent event) {
-        if (event.getEntity() instanceof AbstractRecruitEntity recruit && isRouting(recruit)) {
-            enforce(recruit);
-            CompoundTag rout = recruit.getPersistentData().getCompound(KEY);
-            rout.putInt("ticks", Math.min(1_000_000, rout.getInt("ticks") + 1));
+        if (!(event.getEntity() instanceof AbstractRecruitEntity recruit) || !isRouting(recruit)) return;
+        if (ServerThreadGate.onServerThread(recruit.level())) {
+            tickRouted(recruit);
+        } else if (ENFORCE_QUEUED.add(recruit.getUUID())) {
+            // One queued pass per recruit per tick; replayed before onLevelTick reads ACTIVE.
+            ServerThreadGate.later(() -> {
+                ENFORCE_QUEUED.remove(recruit.getUUID());
+                if (!recruit.isRemoved()) tickRouted(recruit);
+            });
         }
     }
 
+    private static void tickRouted(AbstractRecruitEntity recruit) {
+        enforce(recruit);
+        if (!recruit.getPersistentData().contains(KEY)) return;
+        CompoundTag rout = recruit.getPersistentData().getCompound(KEY);
+        rout.putInt("ticks", Math.min(1_000_000, rout.getInt("ticks") + 1));
+    }
+
+    /** Server thread only: installs/removes escape goals and writes {@link #ACTIVE}. */
     private static void enforce(AbstractRecruitEntity recruit) {
         if (!recruit.isAlive() || !(recruit.level() instanceof ServerLevel level)) return;
+        if (!ServerThreadGate.onServerThread(level)) {
+            ServerThreadGate.later(() -> enforce(recruit));
+            return;
+        }
         var record = RTSRoutingSavedData.get(level).member(recruit.getUUID());
         if (record == null && recruit.getPersistentData().contains(KEY)) {
             // The authoritative group was already finished while this entity's chunk was
@@ -213,7 +252,9 @@ public final class RoutedGroupManager {
                 || level.getGameTime() % 20 != 0) return;
         Map<UUID, List<AbstractRecruitEntity>> escaped = new HashMap<>();
         Map<UUID, List<AbstractRecruitEntity>> assembling = new HashMap<>();
-        for (EscapeGoal goal : List.copyOf(ACTIVE.values())) {
+        // Server thread (LevelTickEvent). ACTIVE is mutated only here or by work drained from
+        // ServerThreadGate before this point, so the snapshot cannot be torn.
+        for (EscapeGoal goal : new ArrayList<>(ACTIVE.values())) {
             AbstractRecruitEntity recruit = goal.recruit;
             if (recruit.level() != level || !recruit.isAlive() || recruit.isRemoved()) continue;
             CompoundTag rout = recruit.getPersistentData().getCompound(KEY);
@@ -359,12 +400,20 @@ public final class RoutedGroupManager {
     public static void onDeath(LivingDeathEvent event) {
         if (event.getEntity() instanceof AbstractRecruitEntity recruit
                 && recruit.level() instanceof ServerLevel level && isRouting(recruit)) {
-            CompoundTag rout = recruit.getPersistentData().getCompound(KEY);
-            UUID groupId = rout.hasUUID("group") ? rout.getUUID("group") : null;
-            UUID ownerId = rout.hasUUID("owner") ? rout.getUUID("owner") : null;
-            RTSRoutingSavedData.get(level).removeMember(recruit.getUUID());
-            removeNativeGroupIfRoutFinished(level, groupId, ownerId);
+            ServerThreadGate.defer(level, () -> routedMemberDied(level, recruit));
         }
+    }
+
+    private static void routedMemberDied(ServerLevel level, AbstractRecruitEntity recruit) {
+        RTSRoutingSavedData data = RTSRoutingSavedData.get(level);
+        RTSRoutingSavedData.Rout record = data.member(recruit.getUUID());
+        CompoundTag rout = recruit.getPersistentData().getCompound(KEY);
+        UUID groupId = rout.hasUUID("group") ? rout.getUUID("group") : record == null ? null : record.groupId;
+        UUID ownerId = rout.hasUUID("owner") ? rout.getUUID("owner") : record == null ? null : record.ownerId;
+        data.removeMember(recruit.getUUID());
+        EscapeGoal goal = ACTIVE.remove(recruit.getUUID());
+        if (goal != null) ((MobGoalAccess) recruit).rts$getGoals().removeGoal(goal);
+        removeNativeGroupIfRoutFinished(level, groupId, ownerId);
     }
 
     private static void removeNativeGroupIfRoutFinished(ServerLevel level, UUID groupId, UUID ownerId) {
@@ -377,12 +426,21 @@ public final class RoutedGroupManager {
 
     @SubscribeEvent
     public static void onLeave(EntityLeaveLevelEvent event) {
-        if (!event.getLevel().isClientSide) ACTIVE.remove(event.getEntity().getUUID());
+        if (event.getLevel().isClientSide) return;
+        UUID id = event.getEntity().getUUID();
+        ServerThreadGate.defer(event.getLevel(), () -> {
+            ACTIVE.remove(id);
+            ENFORCE_QUEUED.remove(id);
+        });
         // Do not remove persisted membership here: unloading is not a death or an escape.
     }
 
     @SubscribeEvent
-    public static void onStop(ServerStoppedEvent event) { ACTIVE.clear(); }
+    public static void onStop(ServerStoppedEvent event) {
+        ACTIVE.clear();
+        ENFORCE_QUEUED.clear();
+        RTSRoutingSavedData.forget();
+    }
 
     private static Entity controlled(AbstractRecruitEntity recruit) {
         return recruit.getVehicle() instanceof Mob mob ? mob : recruit;

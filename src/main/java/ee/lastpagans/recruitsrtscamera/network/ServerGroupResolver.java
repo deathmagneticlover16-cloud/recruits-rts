@@ -21,8 +21,8 @@ import java.util.UUID;
 
 final class ServerGroupResolver {
     /** Protocol/hard-safety cap. Operational limits are server configurable below this value. */
-    static final int MAX_GROUPS_PER_ORDER = 128;
-    static final int MAX_RECRUITS_PER_ORDER = 4096;
+    static final int MAX_GROUPS_PER_ORDER = 256;
+    static final int MAX_RECRUITS_PER_ORDER = 16384;
     static final double MAX_RECRUIT_DISTANCE = 432.0D;
 
     private ServerGroupResolver() {

@@ -33,6 +33,44 @@ public final class CinematicCameraMath {
     }
 
     /**
+     * Motion lead for the elevated field camera: the view travels slightly further than the
+     * player while moving and only "catches up" (lead decays to zero) once movement stops or the
+     * view turns. {@code leadSeconds} is the visible lead; {@code anchorLagSeconds} compensates
+     * for the anchor smoothing so the net lead is not cancelled by damping lag.
+     *
+     * Returns the next {x, z} lead offset.
+     *
+     * @param yawRate       absolute view yaw rate, degrees/s
+     * @param maxLead       hard horizontal cap in blocks (0 disables lead)
+     * @param buildRate     1/s response while the desired lead grows
+     * @param recoverRate   1/s response while the desired lead shrinks (stopping/turning)
+     * @param turnRecentre  yaw rate at which lead is fully withdrawn
+     */
+    public static double[] stepMotionLead(double currentX, double currentZ, double velocityX, double velocityZ,
+                                          double yawRate, double deltaSeconds, double leadSeconds,
+                                          double anchorLagSeconds, double maxLead, double buildRate,
+                                          double recoverRate, double turnRecentre) {
+        if (maxLead <= 0.0D) return new double[] {0.0D, 0.0D};
+        double turnFactor = 1.0D - clamp01(Math.abs(yawRate) / Math.max(1.0D, turnRecentre));
+        double seconds = Math.max(0.0D, leadSeconds) + Math.max(0.0D, anchorLagSeconds);
+        double desiredX = velocityX * seconds * turnFactor;
+        double desiredZ = velocityZ * seconds * turnFactor;
+        double desiredLength = Math.hypot(desiredX, desiredZ);
+        if (desiredLength > maxLead) {
+            desiredX *= maxLead / desiredLength;
+            desiredZ *= maxLead / desiredLength;
+            desiredLength = maxLead;
+        }
+        double currentLength = Math.hypot(currentX, currentZ);
+        double rate = desiredLength >= currentLength ? buildRate : recoverRate;
+        double alpha = exponentialAlpha(rate, Math.min(0.10D, deltaSeconds));
+        double nextX = currentX + (desiredX - currentX) * alpha;
+        double nextZ = currentZ + (desiredZ - currentZ) * alpha;
+        if (Math.hypot(nextX, nextZ) < 1.0E-3D && desiredLength < 1.0E-3D) return new double[] {0.0D, 0.0D};
+        return new double[] {nextX, nextZ};
+    }
+
+    /**
      * A critically damped, velocity-preserving scalar channel. Its velocity is not
      * reset when the target reverses, so interrupted holds remain position- and
      * velocity-continuous rather than starting a second canned animation.

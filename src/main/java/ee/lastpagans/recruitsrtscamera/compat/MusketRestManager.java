@@ -1,5 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.compat;
 
+import java.util.concurrent.ConcurrentHashMap;
 import com.talhanation.recruits.entities.CrossBowmanEntity;
 import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -25,7 +26,7 @@ public final class MusketRestManager {
     private static final Set<String> LONG_GUNS = Set.of(
             "musket", "musket_with_bayonet", "musket_with_scope", "blunderbuss"
     );
-    private static final Map<UUID, Integer> QUIET_TICKS = new HashMap<>();
+    private static final Map<UUID, Integer> QUIET_TICKS = new ConcurrentHashMap<>();
 
     private MusketRestManager() { }
 
@@ -36,7 +37,14 @@ public final class MusketRestManager {
         ItemStack off = recruit.getOffhandItem();
         if (isLongGun(off)) {
             QUIET_TICKS.put(recruit.getUUID(), 0);
-            if (combatActive(recruit) && main.isEmpty()) move(recruit, off, InteractionHand.MAIN_HAND);
+            // Shoulder arms the moment there is work to do. A musketeer only re-armed when the
+            // main hand was empty, so anything picked up while resting left the gun stuck in
+            // the off hand and that soldier silently sat out every volley. Also re-arm when a
+            // target is merely in passive range, otherwise the gate could never open.
+            if (combatActive(recruit) || hasNearbyThreat(recruit)) {
+                if (main.isEmpty()) move(recruit, off, InteractionHand.MAIN_HAND);
+                else swap(recruit, main, off);
+            }
             return;
         }
         if (!isLongGun(main)) {
@@ -76,6 +84,17 @@ public final class MusketRestManager {
         if (stack == null || stack.isEmpty()) return false;
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
         return "musketmod".equals(id.getNamespace()) && LONG_GUNS.contains(id.getPath());
+    }
+
+    private static boolean hasNearbyThreat(CrossBowmanEntity recruit) {
+        if (recruit.tickCount % 10 != Math.floorMod(recruit.getId(), 10)) return false;
+        return recruit.getLastHurtByMob() != null && recruit.getLastHurtByMob().isAlive()
+                || ee.lastpagans.recruitsrtscamera.combat.TacticalCombatManager.automaticTarget(recruit) != null;
+    }
+
+    private static void swap(CrossBowmanEntity recruit, ItemStack main, ItemStack off) {
+        recruit.setItemInHand(InteractionHand.MAIN_HAND, off);
+        recruit.setItemInHand(InteractionHand.OFF_HAND, main);
     }
 
     private static void move(CrossBowmanEntity recruit, ItemStack stack, InteractionHand destination) {
