@@ -13,7 +13,6 @@ import com.talhanation.recruits.entities.SiegeEngineerEntity;
 import com.talhanation.recruits.network.MessageAggro;
 import com.talhanation.recruits.world.RecruitsGroup;
 import ee.lastpagans.recruitsrtscamera.compat.SmallShipsCompat;
-import ee.lastpagans.recruitsrtscamera.formation.FormationDoctrine;
 import ee.lastpagans.recruitsrtscamera.formation.FormationKind;
 import ee.lastpagans.recruitsrtscamera.formation.ArmyPreset;
 import ee.lastpagans.recruitsrtscamera.network.FireControlPacket;
@@ -105,7 +104,7 @@ public final class RTSCommandFacade {
             GroupBattleSnapshot battle = ClientBattleState.get(group.getUUID());
             // Routed formations remain visible in Commander with their routing state. Server
             // command resolution still excludes them, but routing never closes or reshapes UI.
-            float averageFatigue = battle == null ? -1.0F : battle.fatigue();
+            float averageFatigue = battle == null ? -1.0F : battle.exhaustion();
             int moraleState = battle == null ? (averageMorale >= 0.0F && averageMorale < 15.0F ? 2
                     : averageMorale >= 0.0F && averageMorale < 35.0F ? 1 : 0) : battle.moraleState();
             if (battle != null && battle.morale() >= 0.0F) averageMorale = battle.morale();
@@ -353,7 +352,11 @@ public final class RTSCommandFacade {
     }
 
     public static List<String> formationTooltip(FormationKind kind) {
-        return FormationDoctrine.forKind(kind).tooltipLines();
+        // Formations are shapes. Their effects come from the resulting geometry (frontage, depth,
+        // spacing, facing) through cohesion, bracing and charge rules, never from the name.
+        if (kind == null) return List.of();
+        return List.of(kind.name().charAt(0) + kind.name().substring(1).toLowerCase().replace('_', ' '),
+                "Shape only: effects come from frontage, depth, spacing and facing");
     }
 
     /** 1 = Neutral, 2 = Aggressive, -1 = mixed/unknown. */

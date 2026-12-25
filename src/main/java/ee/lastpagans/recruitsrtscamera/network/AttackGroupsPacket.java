@@ -83,6 +83,11 @@ public record AttackGroupsPacket(List<UUID> groupIds, int targetEntityId, boolea
         if (groups.isEmpty()) {
             return;
         }
+        // One order authority: routed or withdrawing regiments, and regiments still recovering
+        // from a charge, are refused with a reason before anything is cancelled.
+        if (!ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.request(sender, groups.keySet(),
+                packet.charge ? ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.CHARGE
+                        : ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.ENGAGE)) return;
         // Explicit Commander orders override passive target acquisition. Mob#canAttack can
         // be false while a recruit is formation-locked, which used to discard valid archer
         // and charge orders after the client had accepted them.
@@ -117,9 +122,11 @@ public record AttackGroupsPacket(List<UUID> groupIds, int targetEntityId, boolea
                         sender, groupId, recruits, clickedTarget
                 );
             }
-            var data = ee.lastpagans.recruitsrtscamera.persistence.RTSGroupTacticsSavedData.get(sender.serverLevel());
-            data.setTimer(groupId, "chargeUntil", packet.charge
-                    ? sender.serverLevel().getGameTime() + TacticalCombatManager.CHARGE_ORDER_TICKS : 0);
+            if (packet.charge) {
+                boolean mounted = recruits.stream().filter(r -> r.getVehicle() != null).count() * 2 > recruits.size();
+                ee.lastpagans.recruitsrtscamera.battle.ChargeManager.start(sender.serverLevel(), groupId,
+                        enemyGroupId, groupAttack ? null : clickedTarget.getUUID(), mounted);
+            }
         }
 
         if (ordered == 0) {

@@ -1,3 +1,20 @@
+Recruits: RTS Camera 0.25.0-server.1
+Regiment, combat AI, statistics and officer overhaul
+
+- One owner per concern (docs/REGIMENT_SYSTEM.md): orders (RegimentOrderRegistry), training (per-soldier NBT), officer expertise (OfficerService), capabilities (one CapabilityMath pipeline), morale (native Recruit morale through a single shock ledger), exhaustion, cohesion, charge sessions (ChargeManager) and the owner-only regiment snapshot.
+- Nine capabilities replace the ten old statistics: Melee Skill, Melee Defence, Protection, Charge Bonus, Missile Skill, Discipline, Resolve, Endurance, Mobility. Each is base + training + equipment + condition, added once and bounded. Damage, Rate of Fire, Ammunition, Speed, Morale and Fatigue are no longer stats. Melee hit chance comes from skill against defence, and missile skill only narrows dispersion; there is no aim assist.
+- Training: soldiers improve passively in one-minute batches under a valid, living Commander Recruit officer (auto-assigned, or /rtsofficer assign), never while routing, fighting or exhausted. The officer's Foot, Mounted, Missile and Leadership expertise sets both the rate and the ceiling. A weaker officer never erases training, and officer death stops training without removing it. Officers gain bounded expertise from real service and once per battle.
+- Legacy XP converts once into training. Native Recruits level-up attribute buffs are disabled, and existing ones are removed in the same one-time migration.
+- Orders: Move, Engage, Hold, Follow and Charge, plus Withdraw (key N) as an emergency action that reuses the rout pipeline but always rallies. Routed and withdrawing regiments refuse orders with a reason message. A rally always returns the regiment to Hold.
+- Charge lifecycle: preparing, then acceleration from measured momentum only, then contact with impact and grouped shock once per victim regiment, then recovery and an 8-second recharge cooldown. Foot and mounted charges share ChargeImpact. Bracing comes from standing still, facing, shield or polearm and cohesion; flank and rear contacts count as unbraced.
+- Removed overlapping systems: named-formation flat bonuses (FormationDoctrine, including the wedge +17), the time-based charge speed, the foot charge damage multiplier and shock window, the cavalry x1.35 melee edge and shock window, the exhaustion attack-damage penalty, the native per-death morale drain, the exhausted-in-melee morale drain, and XP-derived skills. Legacy attribute modifiers are stripped when entities load.
+- Cohesion is measured from positions against formation slots, with reason codes. Discipline resists losses and paces recovery. Cohesion does not feed back into morale.
+- Morale shocks are keyed, deduplicated and damped in a 10-second window, scaled by Resolve and softened by a standard. Wavering uses hysteresis (25/32). Rout contagion is local only (40 blocks).
+- Inspector: Conditions (Morale, Cohesion, Exhaustion, Ammunition when relevant), the nine capabilities with contribution tooltips, Encumbrance (Light/Moderate/Heavy/Overburdened, using the real speed thresholds), Food per man, officer and reason lines.
+- Settlements integration: a versioned, server-only officer-origin SPI (api/officer) with verified single-provider registration, validation, caching, a call budget, one-time starting knowledge, ongoing learning potential and an idempotent, bounded service-summary outbox. A mock provider and docs/SETTLEMENTS_INTEGRATION.md are included; the Settlements-side provider is not part of this repository.
+- Config: new [regiments] section. The [formationDoctrine] key was removed; existing server config values are kept.
+- Network protocol is rts-camera-168 (new regiment snapshot and the Withdraw action). Source version and packaging references are 0.25.0-server.1.
+
 Recruits: RTS Camera 0.24.16-server.1
 Large-army orders, thread-safe battle state and camera return fixes
 

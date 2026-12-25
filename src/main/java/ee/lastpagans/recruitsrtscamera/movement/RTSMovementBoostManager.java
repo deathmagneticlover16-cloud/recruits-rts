@@ -364,7 +364,7 @@ public final class RTSMovementBoostManager {
                     default -> navigationSpeed = 1.0D;
                 }
                 if (isCavalry(recruit)) {
-                    double chargeAcceleration = TacticalCombatManager.chargeAcceleration(recruit);
+                    double chargeAcceleration = ee.lastpagans.recruitsrtscamera.battle.ChargeManager.speedFactor(recruit);
                     navigationSpeed *= chargeAcceleration;
                     mountAttributeAmount = Math.min(MAX_CAVALRY_MOUNT_ATTRIBUTE_BONUS,
                             (1.0D + mountAttributeAmount) * chargeAcceleration - 1.0D);

@@ -123,6 +123,7 @@ public record CustomFormationPacket(List<UUID> groupIds, List<Vec3> stroke, int 
             sender.displayClientMessage(Component.literal("No loaded owned recruits were found."), true);
             return;
         }
+        if (!ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.request(sender, groups.keySet(), ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.MOVE)) return;
 
         // Explicitly drawing a new formation replaces any remembered custom layout.
         for (UUID groupId : groups.keySet()) {

@@ -18,7 +18,13 @@ public final class RTSServerConfig {
     public static final ForgeConfigSpec.IntValue MAX_GROUPS_PER_ORDER;
     public static final ForgeConfigSpec.IntValue MAX_RECRUITS_PER_ORDER;
     public static final ForgeConfigSpec.BooleanValue HIDDENNESS_BLOCK_TARGETING;
-    public static final ForgeConfigSpec.BooleanValue FORMATION_DOCTRINE_ENABLED;
+    public static final ForgeConfigSpec.BooleanValue TRAINING_ENABLED;
+    public static final ForgeConfigSpec.DoubleValue TRAINING_RATE_SCALE;
+    public static final ForgeConfigSpec.DoubleValue OFFICER_EXPERTISE_RATE_SCALE;
+    public static final ForgeConfigSpec.BooleanValue AUTO_ASSIGN_OFFICERS;
+    public static final ForgeConfigSpec.DoubleValue FOOT_CHARGE_DAMAGE;
+    public static final ForgeConfigSpec.DoubleValue FOOT_CHARGE_SHOCK;
+    public static final ForgeConfigSpec.DoubleValue ROUT_CONTAGION_SCALE;
     public static final ForgeConfigSpec.BooleanValue NATIVE_FORMATION_RUNTIME;
     public static final ForgeConfigSpec.BooleanValue RUNTIME_BRAIN;
     public static final ForgeConfigSpec.BooleanValue GOAL_SUPPRESSION;
@@ -98,13 +104,24 @@ public final class RTSServerConfig {
                 .define("blockTargeting", true);
         BUILDER.pop();
 
-        BUILDER.push("formationDoctrine");
-        FORMATION_DOCTRINE_ENABLED = BUILDER
-                .comment(
-                        "Enable the private-server tactical buffs/debuffs attached to preset formations.",
-                        "This affects loaded recruits server-side and is intentionally separate from formation geometry."
-                )
-                .define("enabled", true);
+        // 0.25.0: the former [formationDoctrine] section was removed. Named formations no
+        // longer grant flat bonuses; Forge drops the stale key from existing files on load and
+        // keeps every other administrator value.
+        BUILDER.push("regiments");
+        TRAINING_ENABLED = BUILDER.comment("Regiments with a valid, living Commander Recruit assigned as officer gain passive training during eligible service (not routing, not in active combat).")
+                .define("trainingEnabled", true);
+        TRAINING_RATE_SCALE = BUILDER.comment("Provisional multiplier on passive training speed. 1.0 = an ordinary officer brings fresh men about halfway to their ceiling in roughly five hours of eligible service.")
+                .defineInRange("trainingRateScale", 1.0D, 0.0D, 10.0D);
+        OFFICER_EXPERTISE_RATE_SCALE = BUILDER.comment("Provisional multiplier on how fast officers gain personal expertise from credible service.")
+                .defineInRange("officerExpertiseRateScale", 1.0D, 0.0D, 10.0D);
+        AUTO_ASSIGN_OFFICERS = BUILDER.comment("When a regiment has no officer, assign a Commander Recruit already serving in it (owned by the same player, not training another regiment).")
+                .define("autoAssignOfficers", true);
+        FOOT_CHARGE_DAMAGE = BUILDER.comment("Provisional flat impact scale for a full-momentum infantry charge contact, before armour. Mounted charges use cavalry.maxChargeBonusDamage.")
+                .defineInRange("footChargeImpactDamage", 4.0D, 0.0D, 30.0D);
+        FOOT_CHARGE_SHOCK = BUILDER.comment("Provisional grouped morale shock from a full-momentum infantry charge into an unbraced, ordered line (before Resolve).")
+                .defineInRange("footChargeMoraleShock", 8.0D, 0.0D, 60.0D);
+        ROUT_CONTAGION_SCALE = BUILDER.comment("Multiplier on the morale shock nearby friendly regiments feel when an ally routs. Local only (40 blocks); 0 disables.")
+                .defineInRange("routContagionScale", 1.0D, 0.0D, 3.0D);
         BUILDER.pop();
 
         BUILDER.push("tacticalRuntime");

@@ -110,6 +110,7 @@ public record MoveGroupsPacket(List<UUID> groupIds, Vec3 target) {
             sender.displayClientMessage(Component.literal("No loaded owned recruits were found."), true);
             return;
         }
+        if (!ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.request(sender, groups.keySet(), ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.MOVE)) return;
 
         BlockPos armySurface = FormationUtils.getPositionOrSurface(sender.serverLevel(), targetBlock);
         Vec3 armyTarget = new Vec3(packet.target.x, armySurface.getY(), packet.target.z);

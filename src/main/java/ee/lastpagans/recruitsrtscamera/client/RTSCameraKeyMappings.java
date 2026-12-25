@@ -113,6 +113,13 @@ public final class RTSCameraKeyMappings {
             CATEGORY
     );
 
+    public static final KeyMapping WITHDRAW = new KeyMapping(
+            "key.recruits_rts_camera.withdraw",
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_N,
+            CATEGORY
+    );
+
     public static final KeyMapping CAMERA_UP = new KeyMapping(
             "key.recruits_rts_camera.camera_up",
             InputConstants.Type.KEYSYM,
@@ -160,6 +167,7 @@ public final class RTSCameraKeyMappings {
         event.register(COMMIT_ROUTE);
         event.register(RESET_ROUTE);
         event.register(HALT);
+        event.register(WITHDRAW);
         event.register(CAMERA_UP);
         event.register(CAMERA_DOWN);
         event.register(SHOW_PLANNED_ORDERS);

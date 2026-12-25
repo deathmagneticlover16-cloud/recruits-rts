@@ -84,10 +84,12 @@ public record RouteGroupsPacket(List<UUID> groupIds, List<BlockPos> waypoints) {
                 return;
             }
         }
-        if (ServerGroupResolver.resolve(sender, packet.groupIds).isEmpty()) {
+        var routeGroups = ServerGroupResolver.resolve(sender, packet.groupIds);
+        if (routeGroups.isEmpty()) {
             sender.displayClientMessage(Component.literal("No loaded owned recruits were found for that route."), true);
             return;
         }
+        if (!ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.request(sender, routeGroups.keySet(), ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.MOVE)) return;
         RouteManager.start(sender, packet.groupIds, packet.waypoints);
         sender.displayClientMessage(Component.literal("Route committed: " + packet.waypoints.size() + " stage(s)."), true);
     }

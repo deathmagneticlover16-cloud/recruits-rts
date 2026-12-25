@@ -35,9 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class TacticalCombatManager {
     private static final Map<UUID, Lease> LOCKS = new ConcurrentHashMap<>();
     private static final Map<UUID, AutomaticTarget> AUTOMATIC_TARGETS = new ConcurrentHashMap<>();
-    private static final UUID CHARGE_SPEED = UUID.fromString("e238b2c5-1c46-4aef-83de-e2cf59a920ee");
-    public static final int CHARGE_ORDER_TICKS = 20 * 30;
-    private static final Map<UUID, ShockWindow> LAST_CHARGE_SHOCK = new ConcurrentHashMap<>();
+    private static final UUID CHARGE_SPEED = ee.lastpagans.recruitsrtscamera.troops.RTSModifierIds.CHARGE_SPEED;
     private TacticalCombatManager() {}
     private record Lease(AbstractRecruitEntity recruit, UUID group, LivingEntity target, long expires) {}
     private record AutomaticTarget(LivingEntity target, long expires) {}
@@ -147,68 +145,17 @@ public final class TacticalCombatManager {
                 ThrowableWeaponManager.tryThrow(recruit, passiveTarget);
             }
         }
-        var speed = recruit.getAttribute(Attributes.MOVEMENT_SPEED);
-        if (speed != null) {
-            long now = recruit.level().getGameTime();
-            boolean charging = ownsTarget(recruit) && recruit.getVehicle() == null && !ranged(recruit)
-                    && RTSGroupTacticsSavedData.get((ServerLevel) recruit.level()).timer(recruit.getGroup(), "chargeUntil") > now;
-            if (charging) {
-                double amount = chargeAcceleration(recruit) - 1.0D;
-                AttributeModifier old = speed.getModifier(CHARGE_SPEED);
-                if (old == null || Math.abs(old.getAmount() - amount) > 0.001D) {
-                    speed.removeModifier(CHARGE_SPEED);
-                    speed.addTransientModifier(new AttributeModifier(CHARGE_SPEED,
-                            "Commander progressive charge", amount, AttributeModifier.Operation.MULTIPLY_TOTAL));
-                }
-            } else speed.removeModifier(CHARGE_SPEED);
-        }
+        // Charge acceleration is owned by ChargeManager (measured momentum, ACCELERATING only).
+        ee.lastpagans.recruitsrtscamera.battle.ChargeManager.applyFootSpeed(recruit);
         // Formation and cavalry controllers publish intent every tick. This slower
         // physical-motion fallback clears their state after control passes into ordinary
         // melee without scanning all recruits in a separate animation task.
         if (RecruitRuntimeRegistry.brain(recruit).authority()
                 != RecruitRuntimeBrain.MovementAuthority.RTS_FORMATION
                 && !CavalryTacticalController.isActive(recruit)) {
-            CommanderAnimationHints.updateMovement(recruit, false, chargeAcceleration(recruit) > 1.0D);
+            CommanderAnimationHints.updateMovement(recruit, false,
+                    ee.lastpagans.recruitsrtscamera.battle.ChargeManager.speedFactor(recruit) > 1.0D);
         }
-    }
-
-    /** Infantry and cavalry share a bounded exponential charge build-up over twelve seconds. */
-    public static double chargeAcceleration(AbstractRecruitEntity recruit) {
-        if (recruit == null || recruit.getGroup() == null || !(recruit.level() instanceof ServerLevel level)) return 1.0D;
-        long now = level.getGameTime();
-        long until = RTSGroupTacticsSavedData.get(level).timer(recruit.getGroup(), "chargeUntil");
-        if (until <= now) return 1.0D;
-        long elapsed = Math.max(0L, CHARGE_ORDER_TICKS - (until - now));
-        double progress = Math.min(1.0D, elapsed / (20.0D * 12.0D));
-        double exponential = Math.expm1(3.0D * progress) / Math.expm1(3.0D);
-        return 1.10D + 0.30D * exponential;
-    }
-
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onChargeDamage(LivingDamageEvent event) {
-        if (!(event.getEntity().level() instanceof ServerLevel level) || event.getAmount() <= 0.0F
-                || !(event.getSource().getEntity() instanceof AbstractRecruitEntity attacker)
-                || attacker.getVehicle() != null || ranged(attacker)
-                || !(event.getEntity() instanceof AbstractRecruitEntity victim) || victim.getGroup() == null
-                || attacker.getGroup() == null || attacker.isAlliedTo(victim)) return;
-        long now = level.getGameTime();
-        if (RTSGroupTacticsSavedData.get(level).timer(attacker.getGroup(), "chargeUntil") <= now) return;
-        if (LAST_CHARGE_SHOCK.size() > 256) {
-            LAST_CHARGE_SHOCK.values().removeIf(window -> now - window.started > 200L);
-        }
-        double progress = Math.max(0.0D, Math.min(1.0D, (chargeAcceleration(attacker) - 1.10D) / 0.30D));
-        double chargeMultiplier = TroopStatService.chargeMultiplier(attacker);
-        event.setAmount(event.getAmount() * (float) chargeMultiplier);
-        double desired = 8.0D * (0.35D + 0.65D * progress) * chargeMultiplier
-                * (rearImpact(attacker, victim) ? 2.0D : 1.0D);
-        ShockWindow window = LAST_CHARGE_SHOCK.computeIfAbsent(victim.getGroup(), ignored -> new ShockWindow(now));
-        if (now - window.started >= 40L) {
-            window.started = now;
-            window.applied = 0.0D;
-        }
-        double extra = Math.max(0.0D, desired - window.applied);
-        window.applied = Math.max(window.applied, desired);
-        if (extra > 0.0D) BattleMechanicsManager.adjustGroupMorale(level, victim.getGroup(), (float) -extra);
     }
 
     public static boolean rearImpact(LivingEntity attacker, LivingEntity victim) {
@@ -327,13 +274,7 @@ public final class TacticalCombatManager {
     public static void onStop(ServerStoppedEvent event) {
         LOCKS.clear();
         AUTOMATIC_TARGETS.clear();
-        LAST_CHARGE_SHOCK.clear();
         SkirmishController.clear();
     }
 
-    private static final class ShockWindow {
-        long started;
-        double applied;
-        ShockWindow(long started) { this.started = started; }
-    }
 }

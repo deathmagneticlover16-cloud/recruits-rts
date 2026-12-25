@@ -10,11 +10,13 @@ import ee.lastpagans.recruitsrtscamera.compat.TroopEquipmentCompat;
 import ee.lastpagans.recruitsrtscamera.combat.RangedWeaponEligibility;
 import ee.lastpagans.recruitsrtscamera.combat.ThrowableWeaponManager;
 import ee.lastpagans.recruitsrtscamera.config.RTSServerConfig;
-import ee.lastpagans.recruitsrtscamera.formation.FormationKind;
-import ee.lastpagans.recruitsrtscamera.formation.FormationService;
 import ee.lastpagans.recruitsrtscamera.registry.RTSTags;
+import ee.lastpagans.recruitsrtscamera.regiment.Capability;
+import ee.lastpagans.recruitsrtscamera.regiment.CapabilityMath;
+import ee.lastpagans.recruitsrtscamera.regiment.CapabilityValue;
+import ee.lastpagans.recruitsrtscamera.regiment.Encumbrance;
+import ee.lastpagans.recruitsrtscamera.regiment.TrainingMath;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.LivingEntity;
@@ -43,14 +45,24 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** Server-authoritative live troop statistics and full-inventory encumbrance. */
+/**
+ * Server-authoritative soldier capabilities and full-inventory encumbrance.
+ *
+ * <p>Owns: the per-soldier capability sample (through {@link CapabilityMath}, the single
+ * pipeline), the encumbrance speed modifier, the melee hit roll and missile dispersion. Training
+ * comes from {@link SoldierTrainingStore}; exhaustion is owned by BattleMechanicsManager and
+ * passed in. Legacy XP no longer feeds any capability directly.</p>
+ */
 @Mod.EventBusSubscriber(modid = RecruitsRTSCameraMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class TroopStatService {
-    private static final UUID ENCUMBRANCE_SPEED_ID = UUID.fromString("a980324a-29ed-43dd-a05c-57afcce94702");
+    private static final UUID ENCUMBRANCE_SPEED_ID = RTSModifierIds.ENCUMBRANCE_SPEED;
+    /** Native Recruit foot movement attribute (RecruitEntity.setAttributes). Mobility 100. */
+    public static final double FOOT_REFERENCE_SPEED = 0.30D;
+    /** Provisional: horse movement attribute to foot-equivalent speed (0.225 horse ~ 140 Mobility). */
+    public static final double MOUNT_SPEED_EQUIVALENCE = 1.87D;
     private static final String WEIGHT_KEY = "RecruitsRTSCarriedWeight";
     private static final String CAPACITY_KEY = "RecruitsRTSCarryCapacity";
     private static final String LOAD_RATIO_KEY = "RecruitsRTSLoadRatio";
@@ -102,7 +114,7 @@ public final class TroopStatService {
         double ratio = load.capacity <= 0.0D ? 0.0D : load.weight / load.capacity;
         double movementRatio = movementLoadRatio(recruit, ratio);
         double movementPenalty = RTSServerConfig.ENCUMBRANCE_ENABLED.get()
-                ? Math.min(RTSServerConfig.ENCUMBRANCE_MAX_SPEED_PENALTY.get(), movementPenalty(movementRatio)) : 0.0D;
+                ? Math.min(RTSServerConfig.ENCUMBRANCE_MAX_SPEED_PENALTY.get(), Encumbrance.movementPenalty(movementRatio)) : 0.0D;
         LivingEntity carrier = recruit.getVehicle() instanceof LivingEntity living ? living : recruit;
         if (carrier != recruit) movementPenalty /= 1.75D;
         applyCarrier(recruit, carrier, -movementPenalty);
@@ -116,9 +128,10 @@ public final class TroopStatService {
                 ? Math.min(3.0D, 1.0D + excess * RTSServerConfig.ENCUMBRANCE_FATIGUE_SCALE.get()) : 1.0D;
         double fatigueRecovery = 1.0D / (1.0D + excess * 1.60D);
         if (!RTSServerConfig.ENCUMBRANCE_ENABLED.get()) fatigueRecovery = 1.0D;
-        TroopStatProfile profile = liveProfile(recruit, fatigue, load.ammunition, carrier, movementRatio);
-        SoldierStats result = new SoldierStats(profile, load.weight, load.capacity, ratio,
-                fatigueGain, fatigueRecovery, load.ammunition, load.food);
+        double[] training = SoldierTrainingStore.read(recruit);
+        Map<Capability, CapabilityValue> capabilities = capabilities(recruit, carrier, fatigue, training);
+        SoldierStats result = new SoldierStats(capabilities, training, role(recruit), load.weight, load.capacity, ratio,
+                fatigueGain, fatigueRecovery, load.ammunition, load.food, fatigue);
         LiveState state = LIVE.computeIfAbsent(recruit.getUUID(), ignored -> new LiveState());
         state.stats = result;
         state.sampleTick = recruit.level().getGameTime();
@@ -129,101 +142,90 @@ public final class TroopStatService {
         if (recruit == null) return SoldierStats.EMPTY;
         LiveState state = LIVE.get(recruit.getUUID());
         if (state != null && state.sampleTick >= recruit.level().getGameTime() - 10L) return state.stats;
+        // Off the server thread, never touch the entity's NBT or inventory: use the last sample.
+        if (!ee.lastpagans.recruitsrtscamera.runtime.ServerThreadGate.onServerThread(recruit.level())) {
+            return state == null ? SoldierStats.EMPTY : state.stats;
+        }
         double fatigue = recruit.getPersistentData().getDouble("RecruitsRTSCameraFatigue");
         return sample(recruit, fatigue);
     }
 
-    /** Rebuild dynamic combat values after fatigue changes without rescanning the inventory. */
+    /** Rebuild exhaustion-dependent capabilities without rescanning the inventory. */
     public static SoldierStats updateFatigue(AbstractRecruitEntity recruit, double fatigue) {
         SoldierStats old = current(recruit);
         LivingEntity carrier = recruit.getVehicle() instanceof LivingEntity living ? living : recruit;
-        SoldierStats updated = new SoldierStats(
-                liveProfile(recruit, fatigue, old.ammunition(), carrier, movementLoadRatio(recruit, old.loadRatio())),
-                old.carriedWeight(), old.capacity(), old.loadRatio(),
-                old.fatigueGainMultiplier(), old.fatigueRecoveryMultiplier(), old.ammunition(), old.food());
+        double[] training = old.training() == null ? SoldierTrainingStore.read(recruit) : old.training();
+        SoldierStats updated = new SoldierStats(capabilities(recruit, carrier, fatigue, training), training,
+                role(recruit), old.carriedWeight(), old.capacity(), old.loadRatio(),
+                old.fatigueGainMultiplier(), old.fatigueRecoveryMultiplier(), old.ammunition(), old.food(), fatigue);
         LiveState state = LIVE.computeIfAbsent(recruit.getUUID(), ignored -> new LiveState());
         state.stats = updated;
         state.sampleTick = recruit.level().getGameTime();
         return updated;
     }
 
-    public static double chargeMultiplier(AbstractRecruitEntity recruit) {
-        if (recruit == null) return 1.0D;
-        double baseline = recruit.getVehicle() instanceof LivingEntity ? 68.0D : 30.0D;
-        return Math.max(0.65D, Math.min(1.35D,
-                current(recruit).profile().value(TroopStatistic.CHARGE_BONUS) / baseline));
+    /** Training changed (passive drill): refresh the cached sample. */
+    public static void trainingChanged(AbstractRecruitEntity recruit, double[] training) {
+        LiveState state = LIVE.get(recruit.getUUID());
+        if (state == null || state.stats == SoldierStats.EMPTY) return;
+        SoldierStats old = state.stats;
+        LivingEntity carrier = recruit.getVehicle() instanceof LivingEntity living ? living : recruit;
+        state.stats = new SoldierStats(capabilities(recruit, carrier, old.exhaustion(), training), training,
+                old.role(), old.carriedWeight(), old.capacity(), old.loadRatio(), old.fatigueGainMultiplier(),
+                old.fatigueRecoveryMultiplier(), old.ammunition(), old.food(), old.exhaustion());
     }
 
-    private static TroopStatProfile liveProfile(
-            AbstractRecruitEntity recruit, double fatigue, int ammunition, LivingEntity carrier, double loadRatio
+    public static double capability(AbstractRecruitEntity recruit, Capability capability) {
+        CapabilityValue value = current(recruit).capabilities().get(capability);
+        return value == null ? 0.0D : value.value();
+    }
+
+    /** The soldier's actual service role from mount and usable equipment. */
+    public static TrainingMath.Role role(AbstractRecruitEntity recruit) {
+        if (recruit.getVehicle() instanceof LivingEntity) return TrainingMath.Role.MOUNTED;
+        if (RangedWeaponEligibility.hasRangedWeapon(recruit)) return TrainingMath.Role.MISSILE;
+        return TrainingMath.Role.FOOT;
+    }
+
+    private static Map<Capability, CapabilityValue> capabilities(
+            AbstractRecruitEntity recruit, LivingEntity carrier, double fatigue, double[] training
     ) {
         ItemStack weapon = TroopEquipmentCompat.equippedCombatWeapon(recruit);
-        double level = Math.max(0, recruit.getXpLevel());
-        double damage = TroopEquipmentCompat.meleeDamage(weapon, recruit.getAttackDamage());
+        boolean mounted = carrier != recruit;
+        boolean ranged = RangedWeaponEligibility.hasRangedWeapon(recruit);
+        boolean heavyRanged = ranged && (weapon.getItem() instanceof CrossbowItem
+                || TroopEquipmentCompat.isMusketGun(recruit.getMainHandItem())
+                || TroopEquipmentCompat.isMusketGun(recruit.getOffhandItem()));
+        boolean shield = recruit.getOffhandItem().getItem() instanceof ShieldItem;
+        double toughness = recruit.getAttribute(Attributes.ARMOR_TOUGHNESS) == null ? 0.0D
+                : recruit.getAttributeValue(Attributes.ARMOR_TOUGHNESS);
 
-        double meleeSkill = 44.0D + Math.min(30.0D, level * 3.0D) - fatigue * 0.16D;
-        double meleeDefence = 24.0D + recruit.getArmorValue() * 2.4D
-                + (recruit.getOffhandItem().getItem() instanceof ShieldItem ? 18.0D : 0.0D)
-                + Math.min(16.0D, level * 2.0D) - fatigue * 0.13D;
-        boolean mounted = recruit.getVehicle() instanceof LivingEntity;
-        double charge = mounted ? 68.0D : 30.0D;
-        if (recruit.level() instanceof ServerLevel levelServer && recruit.getGroup() != null
-                && FormationService.activeKind(levelServer, recruit.getGroup()) == FormationKind.CAVALRY_WEDGE) {
-            charge += 17.0D;
+        double carrierBase;
+        double encumbranceLoss = 0.0D;
+        AttributeInstance carrierSpeed = carrier.getAttribute(Attributes.MOVEMENT_SPEED);
+        double rawBase = carrierSpeed == null ? FOOT_REFERENCE_SPEED : carrierSpeed.getBaseValue();
+        carrierBase = mounted ? rawBase * MOUNT_SPEED_EQUIVALENCE : rawBase;
+        if (carrierSpeed != null) {
+            AttributeModifier encumbrance = carrierSpeed.getModifier(ENCUMBRANCE_SPEED_ID);
+            if (encumbrance != null) encumbranceLoss = carrierBase * Math.max(0.0D, -encumbrance.getAmount());
         }
-        double speed = maximumSpeedRating(recruit, carrier, loadRatio);
-        double accuracy = rangedAccuracy(recruit, weapon, fatigue, level);
-        double rateOfFire = rangedRate(weapon);
-        return TroopStatProfile.builder()
-                .set(TroopStatistic.DAMAGE, damage)
-                .set(TroopStatistic.MELEE_SKILL, meleeSkill)
-                .set(TroopStatistic.MELEE_DEFENCE, meleeDefence)
-                .set(TroopStatistic.CHARGE_BONUS, charge)
-                .set(TroopStatistic.SPEED, speed)
-                .set(TroopStatistic.MORALE, recruit.getMorale())
-                .set(TroopStatistic.FATIGUE, fatigue)
-                .set(TroopStatistic.ACCURACY, accuracy)
-                .set(TroopStatistic.AMMUNITION, ammunition)
-                .set(TroopStatistic.RATE_OF_FIRE, rateOfFire)
-                .build();
-    }
-
-    /** Stable formation capability: movement orders and current velocity never change this value. */
-    private static double maximumSpeedRating(
-            AbstractRecruitEntity recruit, LivingEntity carrier, double loadRatio
-    ) {
-        double base = 110.0D;
-        double armor = recruit.getArmorValue();
-        if (carrier != recruit) {
-            AttributeInstance movement = carrier.getAttribute(Attributes.MOVEMENT_SPEED);
-            double mountBase = movement == null ? 0.225D : movement.getBaseValue();
-            base = Math.max(120.0D, Math.min(160.0D, 110.0D + mountBase / 0.225D * 30.0D));
-            armor += carrier.getArmorValue();
+        double exhaustionLoss = 0.0D;
+        if (!mounted) {
+            AttributeInstance own = recruit.getAttribute(Attributes.MOVEMENT_SPEED);
+            AttributeModifier tired = own == null ? null : own.getModifier(RTSModifierIds.EXHAUSTION_SPEED);
+            if (tired != null) exhaustionLoss = (carrierBase - encumbranceLoss) * Math.max(0.0D, -tired.getAmount());
         }
-        double armorPenalty = armor * 2.5D; // 0 AP = 110; 4 AP = 100 for foot troops.
-        if (carrier != recruit) armorPenalty /= 1.75D;
-        double cargoRate = RTSServerConfig.ENCUMBRANCE_ENABLED.get()
-                ? Math.min(RTSServerConfig.ENCUMBRANCE_MAX_SPEED_PENALTY.get(), movementPenalty(loadRatio)) : 0.0D;
-        double cargoPenalty = base * cargoRate * (carrier == recruit ? 1.0D : 1.0D / 1.75D);
-        return Math.max(1.0D, base - armorPenalty - cargoPenalty);
+        return CapabilityMath.evaluate(new CapabilityMath.SoldierInputs(
+                mounted, ranged, heavyRanged, recruit.getArmorValue(), toughness, shield,
+                chargeWeapon(weapon), fatigue, training, carrierBase, encumbranceLoss, exhaustionLoss,
+                FOOT_REFERENCE_SPEED));
     }
 
-    private static double rangedAccuracy(AbstractRecruitEntity recruit, ItemStack weapon, double fatigue, double level) {
-        if (!RangedWeaponEligibility.hasRangedWeapon(recruit)) return 0.0D;
-        double integrated = TroopEquipmentCompat.rangedAccuracy(weapon);
-        double base = Double.isFinite(integrated) ? integrated
-                : weapon.getItem() instanceof CrossbowItem ? 68.0D
-                : weapon.getItem() instanceof BowItem ? 62.0D
-                : weapon.getItem() instanceof TridentItem ? 55.0D : 48.0D;
-        return base + Math.min(24.0D, level * 2.5D) - fatigue * 0.20D;
-    }
-
-    private static double rangedRate(ItemStack weapon) {
-        double integrated = TroopEquipmentCompat.rangedRateOfFire(weapon);
-        if (Double.isFinite(integrated)) return integrated;
-        return weapon.getItem() instanceof BowItem ? 72.0D
-                : weapon.getItem() instanceof CrossbowItem ? 44.0D
-                : weapon.getItem() instanceof TridentItem ? 34.0D : 0.0D;
+    private static boolean chargeWeapon(ItemStack weapon) {
+        if (weapon == null || weapon.isEmpty()) return false;
+        if (weapon.getItem() instanceof TridentItem) return true;
+        String path = BuiltInRegistries.ITEM.getKey(weapon.getItem()).getPath();
+        return path.contains("lance") || path.contains("spear") || path.contains("pike") || path.contains("halberd");
     }
 
     private static Load calculateLoad(AbstractRecruitEntity recruit) {
@@ -248,7 +250,6 @@ public final class TroopStatService {
                 || recruit instanceof NomadEntity ? RTSServerConfig.ENCUMBRANCE_RANGED_CAPACITY.get()
                 : RTSServerConfig.ENCUMBRANCE_FOOT_CAPACITY.get();
         if (recruit.getVehicle() instanceof LivingEntity) capacity += RTSServerConfig.ENCUMBRANCE_MOUNTED_BONUS.get();
-        capacity += Math.min(8.0D, Math.max(0, recruit.getXpLevel()) * 0.8D);
         return capacity;
     }
 
@@ -301,13 +302,6 @@ public final class TroopStatService {
                 || path.contains("cannon_ball");
     }
 
-    private static double movementPenalty(double ratio) {
-        if (ratio <= 0.65D) return 0.0D;
-        if (ratio <= 1.0D) return (ratio - 0.65D) / 0.35D * 0.08D;
-        if (ratio <= 1.5D) return 0.08D + (ratio - 1.0D) / 0.5D * 0.20D;
-        return Math.min(0.48D, 0.28D + (ratio - 1.5D) * 0.20D);
-    }
-
     private static void applyCarrier(AbstractRecruitEntity recruit, LivingEntity carrier, double amount) {
         LiveState state = LIVE.computeIfAbsent(recruit.getUUID(), ignored -> new LiveState());
         if (state.carrier != null && state.carrier != carrier) removeModifier(state.carrier);
@@ -333,33 +327,36 @@ public final class TroopStatService {
         if (event.getEntity().level().isClientSide
                 || !(event.getSource().getEntity() instanceof AbstractRecruitEntity attacker)
                 || event.getSource().getDirectEntity() != attacker) return;
-        double skill = current(attacker).profile().value(TroopStatistic.MELEE_SKILL);
+        double skill = capability(attacker, Capability.MELEE_SKILL);
         double defence = event.getEntity() instanceof AbstractRecruitEntity defender
-                ? current(defender).profile().value(TroopStatistic.MELEE_DEFENCE) : 35.0D;
-        double chance = Math.max(0.65D, Math.min(0.99D, 0.92D + (skill - defence) * 0.003D));
-        if (attacker.getRandom().nextDouble() > chance) event.setCanceled(true);
+                ? capability(defender, Capability.MELEE_DEFENCE) : CapabilityMath.UNRATED_DEFENCE;
+        if (attacker.getRandom().nextDouble() > CapabilityMath.meleeHitChance(skill, defence)) event.setCanceled(true);
     }
 
+    /**
+     * Missile Skill only widens or narrows dispersion around the direction the weapon (and the
+     * RTS ballistic arc) already chose. It never homes, never adds ammunition and never changes
+     * cadence.
+     */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onProjectile(EntityJoinLevelEvent event) {
-        if (event.getLevel().isClientSide || !(event.getEntity() instanceof net.minecraft.world.entity.projectile.Projectile projectile)
+        if (event.getLevel().isClientSide || event.isCanceled()
+                || !(event.getEntity() instanceof net.minecraft.world.entity.projectile.Projectile projectile)
                 || !(projectile.getOwner() instanceof AbstractRecruitEntity shooter)) return;
-        LivingEntity target = shooter.getTarget();
-        if (target == null || !target.isAlive()) return;
         Vec3 velocity = projectile.getDeltaMovement();
         double speed = velocity.length();
         if (speed < 1.0E-4D) return;
-        double accuracy = current(shooter).profile().value(TroopStatistic.ACCURACY);
-        Vec3 desired = target.getEyePosition().subtract(projectile.position()).normalize().scale(speed);
-        if (accuracy > 50.0D) {
-            projectile.setDeltaMovement(velocity.lerp(desired, Math.min(0.28D, (accuracy - 50.0D) * 0.005D)));
-        } else if (accuracy < 50.0D) {
-            double spread = (50.0D - accuracy) / 50.0D * speed * 0.035D;
-            projectile.setDeltaMovement(velocity.add(
-                    shooter.getRandom().nextGaussian() * spread,
-                    shooter.getRandom().nextGaussian() * spread * 0.5D,
-                    shooter.getRandom().nextGaussian() * spread));
-        }
+        CapabilityValue skill = current(shooter).capabilities().get(Capability.MISSILE_SKILL);
+        if (skill == null || !skill.available()) return;
+        double sigma = CapabilityMath.missileDispersion(skill.value());
+        Vec3 forward = velocity.scale(1.0D / speed);
+        Vec3 side = Math.abs(forward.y) > 0.98D ? new Vec3(1.0D, 0.0D, 0.0D) : forward.cross(new Vec3(0.0D, 1.0D, 0.0D)).normalize();
+        Vec3 up = side.cross(forward).normalize();
+        Vec3 deflected = forward
+                .add(side.scale(shooter.getRandom().nextGaussian() * sigma))
+                .add(up.scale(shooter.getRandom().nextGaussian() * sigma * 0.6D))
+                .normalize().scale(speed);
+        projectile.setDeltaMovement(deflected);
     }
 
     @SubscribeEvent
@@ -378,17 +375,25 @@ public final class TroopStatService {
     }
 
     public record SoldierStats(
-            TroopStatProfile profile,
+            Map<Capability, CapabilityValue> capabilities,
+            double[] training,
+            TrainingMath.Role role,
             double carriedWeight,
             double capacity,
             double loadRatio,
             double fatigueGainMultiplier,
             double fatigueRecoveryMultiplier,
             int ammunition,
-            int food
+            int food,
+            double exhaustion
     ) {
-        private static final SoldierStats EMPTY = new SoldierStats(
-                TroopStatProfile.NEUTRAL, 0.0D, 1.0D, 0.0D, 1.0D, 1.0D, 0, 0);
+        public static final SoldierStats EMPTY = new SoldierStats(
+                Map.of(), null, TrainingMath.Role.FOOT, 0.0D, 1.0D, 0.0D, 1.0D, 1.0D, 0, 0, 0.0D);
+
+        public double value(Capability capability) {
+            CapabilityValue value = capabilities.get(capability);
+            return value == null ? 0.0D : value.value();
+        }
     }
 
     private record Load(double weight, double capacity, int ammunition, int food) { }

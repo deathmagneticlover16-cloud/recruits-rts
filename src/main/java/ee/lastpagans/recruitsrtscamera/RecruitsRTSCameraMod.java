@@ -37,5 +37,9 @@ public final class RecruitsRTSCameraMod {
                 "recruits-rts-camera-client.toml"
         );
         RTSCameraNetwork.register();
+        // Officer-origin providers (e.g. a settlements mod) may only register under the id of a
+        // mod that is really loaded; installed here, before any other mod's setup can register.
+        ee.lastpagans.recruitsrtscamera.api.officer.OfficerIntegration.installModVerifier(
+                id -> net.minecraftforge.fml.ModList.get() != null && net.minecraftforge.fml.ModList.get().isLoaded(id));
     }
 }

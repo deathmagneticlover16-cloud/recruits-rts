@@ -92,14 +92,35 @@ public final class RoutedGroupManager {
         return rout != null && rout.rallying;
     }
 
+    /** True while the group is executing an ordered withdrawal (not an involuntary rout). */
+    public static boolean isVoluntary(UUID id) {
+        var server = ServerLifecycleHooks.getCurrentServer();
+        if (id == null || server == null) return false;
+        RTSRoutingSavedData.Rout rout = RTSRoutingSavedData.get(server.overworld()).group(id);
+        return rout != null && rout.voluntary;
+    }
+
     public static void begin(ServerLevel level, UUID groupId, UUID ownerId,
                              List<AbstractRecruitEntity> loaded) {
+        begin(level, groupId, ownerId, loaded, false);
+    }
+
+    /**
+     * Start an escape. Rout and withdrawal share this one movement/rally pipeline; a voluntary
+     * withdrawal differs only in that its survivors always rally (no desertion) and it costs no
+     * rout shock. A rout that begins while withdrawing escalates the existing record.
+     */
+    public static void begin(ServerLevel level, UUID groupId, UUID ownerId,
+                             List<AbstractRecruitEntity> loaded, boolean voluntary) {
         if (!ServerThreadGate.onServerThread(level)) {
             List<AbstractRecruitEntity> copy = List.copyOf(loaded);
-            ServerThreadGate.later(() -> begin(level, groupId, ownerId, copy));
+            ServerThreadGate.later(() -> begin(level, groupId, ownerId, copy, voluntary));
             return;
         }
-        if (RTSRoutingSavedData.get(level).containsGroup(groupId)) return;
+        if (RTSRoutingSavedData.get(level).containsGroup(groupId)) {
+            if (!voluntary) RTSRoutingSavedData.get(level).escalate(groupId);
+            return;
+        }
         Set<UUID> members = new LinkedHashSet<>();
         RecruitsGroup nativeGroup = RecruitEvents.recruitsGroupsManager == null ? null
                 : RecruitEvents.recruitsGroupsManager.getGroup(groupId);
@@ -112,7 +133,8 @@ public final class RoutedGroupManager {
             LivingEntity enemy = nearestThreat(sample, 48.0D);
             if (enemy != null) direction = horizontal(sample.position().subtract(enemy.position())).normalize();
         }
-        RTSRoutingSavedData.get(level).begin(groupId, ownerId, members, direction);
+        RTSRoutingSavedData.get(level).begin(groupId, ownerId, members, direction, voluntary);
+        ChargeManager.end(groupId, ee.lastpagans.recruitsrtscamera.regiment.ChargeSession.EndReason.ROUTED, level.getGameTime());
         RTSMovementBoostManager.cancelForcedOrders(List.of(groupId));
         RTSGroupAttackManager.cancel(List.of(groupId));
         FormationRuntime.haltFormation(groupId);
@@ -277,7 +299,7 @@ public final class RoutedGroupManager {
             if (safe) escaped.computeIfAbsent(rout.getUUID("group"), ignored -> new ArrayList<>()).add(recruit);
         }
         for (var entry : escaped.entrySet()) {
-            if (numbersSupportRally(level, entry.getValue())) startRally(level, entry.getKey());
+            if (isVoluntary(entry.getKey()) || numbersSupportRally(level, entry.getValue())) startRally(level, entry.getKey());
             else removeEscaped(level, entry.getKey(), entry.getValue());
         }
         for (var entry : assembling.entrySet()) finishRallyIfReady(level, entry.getKey(), entry.getValue());
@@ -368,6 +390,8 @@ public final class RoutedGroupManager {
             recruit.isInFormation = true;
         }
         BattleMechanicsManager.onGroupRallied(level, groupId, members);
+        // Command returns as Hold, never as the order that preceded the rout.
+        RegimentOrderRegistry.onRallied(groupId);
     }
 
     private static void removeEscaped(ServerLevel level, UUID groupId, List<AbstractRecruitEntity> survivors) {

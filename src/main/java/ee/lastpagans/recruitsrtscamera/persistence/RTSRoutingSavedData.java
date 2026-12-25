@@ -76,9 +76,16 @@ public final class RTSRoutingSavedData extends SavedData {
     public Collection<Rout> groups() { return Set.copyOf(groups.values()); }
 
     public Rout begin(UUID groupId, UUID ownerId, Collection<UUID> ids, Vec3 direction) {
+        return begin(groupId, ownerId, ids, direction, false);
+    }
+
+    /** @param voluntary true for an ordered withdrawal, false for an involuntary rout */
+    public Rout begin(UUID groupId, UUID ownerId, Collection<UUID> ids, Vec3 direction, boolean voluntary) {
         if (this == EMPTY) return null;
         requireOwner();
         Rout rout = groups.computeIfAbsent(groupId, id -> new Rout(id, ownerId, direction));
+        if (!voluntary) rout.voluntary = false; // a rout always overrides an orderly withdrawal
+        else if (rout.members.isEmpty()) rout.voluntary = true;
         for (UUID id : ids) {
             if (id == null) continue;
             rout.members.add(id);
@@ -118,6 +125,15 @@ public final class RTSRoutingSavedData extends SavedData {
         return finished;
     }
 
+    public void escalate(UUID groupId) {
+        requireOwner();
+        Rout rout = groups.get(groupId);
+        if (rout != null && rout.voluntary) {
+            rout.escalate();
+            setDirty();
+        }
+    }
+
     public static RTSRoutingSavedData load(CompoundTag root) {
         RTSRoutingSavedData data = new RTSRoutingSavedData();
         for (Tag tag : root.getList("groups", Tag.TAG_COMPOUND)) {
@@ -134,6 +150,7 @@ public final class RTSRoutingSavedData extends SavedData {
                 rout.rallying = row.getBoolean("rallying");
                 rout.rallyCenter = new Vec3(row.getDouble("rx"), row.getDouble("ry"), row.getDouble("rz"));
                 rout.rallyStarted = row.getLong("rallyStarted");
+                rout.voluntary = row.getBoolean("voluntary");
             }
         }
         return data;
@@ -153,6 +170,7 @@ public final class RTSRoutingSavedData extends SavedData {
             row.putDouble("ry", rout.rallyCenter.y);
             row.putDouble("rz", rout.rallyCenter.z);
             row.putLong("rallyStarted", rout.rallyStarted);
+            row.putBoolean("voluntary", rout.voluntary);
             ListTag ids = new ListTag();
             for (UUID id : rout.members()) {
                 CompoundTag member = new CompoundTag();
@@ -174,6 +192,11 @@ public final class RTSRoutingSavedData extends SavedData {
         public volatile boolean rallying;
         public volatile Vec3 rallyCenter = Vec3.ZERO;
         public volatile long rallyStarted;
+        /** Ordered withdrawal (rallies without desertion) rather than an involuntary rout. */
+        public volatile boolean voluntary;
+
+        /** An orderly withdrawal broke into a real rout. */
+        public void escalate() { voluntary = false; }
 
         public Set<UUID> members() {
             synchronized (members) {

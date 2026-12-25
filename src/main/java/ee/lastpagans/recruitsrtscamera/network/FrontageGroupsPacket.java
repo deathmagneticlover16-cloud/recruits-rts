@@ -109,6 +109,7 @@ public record FrontageGroupsPacket(List<UUID> groupIds, Vec3 start, Vec3 end) {
             sender.displayClientMessage(Component.literal("No loaded owned recruits were found."), true);
             return;
         }
+        if (!ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.request(sender, resolved.keySet(), ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.MOVE)) return;
 
         double invWidth = 1.0D / width;
         double lineX = dx * invWidth;

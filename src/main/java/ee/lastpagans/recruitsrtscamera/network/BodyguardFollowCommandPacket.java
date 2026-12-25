@@ -21,7 +21,13 @@ public record BodyguardFollowCommandPacket(boolean enabled) {
         NetworkEvent.Context context = supplier.get();
         ServerPlayer player = context.getSender();
         if (player != null) {
-            context.enqueueWork(() -> BodyguardManager.setFollowPlayer(player, packet.enabled));
+            context.enqueueWork(() -> {
+                BodyguardManager.setFollowPlayer(player, packet.enabled);
+                java.util.UUID guard = BodyguardManager.getBodyguard(player);
+                if (guard != null && !ee.lastpagans.recruitsrtscamera.battle.BattleMechanicsManager.isGroupRouting(guard)) {
+                    ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.record(guard, packet.enabled ? ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.FOLLOW : ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.HOLD);
+                }
+            });
         }
         context.setPacketHandled(true);
     }

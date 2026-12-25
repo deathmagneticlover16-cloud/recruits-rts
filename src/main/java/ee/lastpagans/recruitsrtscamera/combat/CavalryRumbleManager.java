@@ -94,7 +94,7 @@ public final class CavalryRumbleManager {
             cavalryGroups.add(groupId);
             double speed = sample.averageSpeed();
             boolean wedge = "CAVALRY_WEDGE".equals(FormationRuntime.currentShape(groupId));
-            boolean charging = tactics.timer(groupId, "chargeUntil") > now;
+            boolean charging = ee.lastpagans.recruitsrtscamera.battle.ChargeManager.isCharging(groupId);
             boolean running = charging || RTSMovementBoostManager.isHastyActive(groupId) || speed >= 0.38D;
             MountedTriumphManager.maybePlay(
                     level, groupId, sample.cavalry, sample.averageMorale(),

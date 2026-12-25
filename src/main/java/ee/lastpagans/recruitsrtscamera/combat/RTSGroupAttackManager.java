@@ -196,9 +196,8 @@ public final class RTSGroupAttackManager {
             if (groupId != null) {
                 AttackState order = ACTIVE.get(groupId);
                 SingleTargetState single = SINGLE_TARGETS.get(groupId);
-                ServerPlayer owner = order != null ? order.sender : single != null ? single.sender : null;
-                if (owner != null && owner.getServer() != null)
-                    RTSGroupTacticsSavedData.get(owner.serverLevel()).setTimer(groupId, "chargeUntil", 0);
+                // An attack that is cancelled takes its charge with it (no orphaned momentum).
+                ee.lastpagans.recruitsrtscamera.battle.ChargeManager.replaced(groupId);
                 ACTIVE.remove(groupId);
                 SINGLE_TARGETS.remove(groupId);
                 TacticalCombatManager.cancelGroup(groupId);

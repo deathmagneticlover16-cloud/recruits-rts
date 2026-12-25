@@ -506,6 +506,7 @@ public final class RTSCameraController {
         else if (RTSCameraKeyMappings.COMMIT_ROUTE.matches(key, scanCode)) command = CapturedCommand.COMMIT_ROUTE;
         else if (RTSCameraKeyMappings.RESET_ROUTE.matches(key, scanCode)) command = CapturedCommand.RESET_ROUTE;
         else if (RTSCameraKeyMappings.HALT.matches(key, scanCode)) command = CapturedCommand.HALT;
+        else if (RTSCameraKeyMappings.WITHDRAW.matches(key, scanCode)) command = CapturedCommand.WITHDRAW;
 
         if (command == null) {
             return false;
@@ -547,6 +548,7 @@ public final class RTSCameraController {
         if (commands.contains(CapturedCommand.COMMIT_ROUTE)) commitRoute();
         if (commands.contains(CapturedCommand.RESET_ROUTE)) commanderCancelPlanning();
         if (commands.contains(CapturedCommand.HALT)) haltSelection();
+        if (commands.contains(CapturedCommand.WITHDRAW)) withdrawSelection();
     }
 
     public static void clientTick() {
@@ -603,6 +605,9 @@ public final class RTSCameraController {
         }
         while (RTSCameraKeyMappings.HALT.consumeClick()) {
             haltSelection();
+        }
+        while (RTSCameraKeyMappings.WITHDRAW.consumeClick()) {
+            withdrawSelection();
         }
 
         if (MC.player == null || MC.level == null) {
@@ -2621,7 +2626,7 @@ public final class RTSCameraController {
         int textX = panelX + 9;
         int textWidth = panelWidth - 16;
         int y = panelY + 7;
-        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.24.16-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
+        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.25.0-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
         y += lineHeight;
         drawHudLine(graphics,
                 (commandCursor ? "COMMAND" : "CAMERA LOOK") + " · " + SELECTED_GROUPS.size()
@@ -3564,7 +3569,16 @@ public final class RTSCameraController {
         }
     }
 
+    /** Emergency withdrawal: the regiment retreats in order, rallies, then holds. */
+    private static void withdrawSelection() {
+        if (SELECTED_GROUPS.isEmpty()) return;
+        ClientTactics.send(new ArrayList<>(SELECTED_GROUPS),
+                ee.lastpagans.recruitsrtscamera.network.TacticsControlPacket.Action.WITHDRAW);
+        setStatus("WITHDRAW ordered for " + SELECTED_GROUPS.size() + " group(s): they will rally and hold.");
+    }
+
     private enum CapturedCommand {
+        WITHDRAW,
         TOGGLE,
         CLEAR,
         MOVEMENT_PACE,

@@ -5,6 +5,7 @@ import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.IRangedRecruit;
 import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
 import ee.lastpagans.recruitsrtscamera.battle.BattleMechanicsManager;
+import ee.lastpagans.recruitsrtscamera.battle.ChargeManager;
 import ee.lastpagans.recruitsrtscamera.battle.RoutedGroupManager;
 import ee.lastpagans.recruitsrtscamera.compat.SmallShipsCompat;
 import ee.lastpagans.recruitsrtscamera.compat.TroopEquipmentCompat;
@@ -47,9 +48,8 @@ public final class CavalryCombatManager {
     private static final double MOUNT_HEALTH_BONUS = 0.75D;
     private static final double MAX_MOUNTED_SPEED_MULTIPLIER = 1.25D;
     // Concurrent: damage events can fire inside worker-thread entity ticks. Morale effects are
-    // replayed on the server thread by BattleMechanicsManager.adjustGroupMorale.
+    // replayed on the server thread by BattleMechanicsManager.applyShock.
     private static final Map<UUID, RiderState> RIDERS = new ConcurrentHashMap<>();
-    private static final Map<UUID, ShockWindow> LAST_SHOCK = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_PRESSURE = new ConcurrentHashMap<>();
 
     private CavalryCombatManager() { }
@@ -95,7 +95,6 @@ public final class CavalryCombatManager {
         }
         long now = server.overworld().getGameTime();
         if (now % 200 == 0) {
-            LAST_SHOCK.values().removeIf(window -> now - window.started > 200);
             LAST_PRESSURE.values().removeIf(tick -> now - tick > 200);
         }
     }
@@ -152,7 +151,8 @@ public final class CavalryCombatManager {
             double quality = takeImpact(state, victim);
             state.physicalImpact = true;
             try {
-                float amount = (float) chargeImpactDamage(rider, state, quality);
+                float amount = (float) (equippedMeleeDamage(rider)
+                        + ChargeManager.resolveContact(rider, victim, quality, equippedMeleeDamage(rider)));
                 if (victim.hurt(state.level.damageSources().mobAttack(rider), amount)) {
                     victim.knockback(0.5D + quality * 0.7D, -state.heading.x, -state.heading.z);
                 }
@@ -170,30 +170,16 @@ public final class CavalryCombatManager {
                 || event.getSource().getDirectEntity() != rider || !isMounted(rider)
                 || (rider instanceof IRangedRecruit && rider.getShouldRanged()) || RoutedGroupManager.isRouting(rider)
                 || !(event.getEntity() instanceof AbstractRecruitEntity victim) || !validFootEnemy(rider, victim)) return;
-        if (CavalryTacticalController.isActive(rider)) event.setAmount(event.getAmount() * 1.35F);
         RiderState state = RIDERS.get(rider.getUUID());
         if (state == null || state.physicalImpact || state.victims.contains(victim.getUUID())
                 || state.level.getGameTime() - state.sampleTick > 1 || !facingImpact(state, victim)
                 || !rider.hasLineOfSight(victim) || state.mount.position().distanceToSqr(state.position) > 6.25D
                 || !state.mount.onGround() || state.momentum.quality() <= 0.0D) return;
         double quality = takeImpact(state, victim);
-        double weapon = equippedMeleeDamage(rider);
-        double speedBonus = weapon * quality * Math.max(0.0D,
-                state.lastSpeed / Math.max(0.01D, RTSServerConfig.CAVALRY_FULL_CHARGE_SPEED.get()));
-        // The ordinary hit already contains weapon base damage. Committed horsemen get a
-        // deliberate melee edge; charge speed then adds another bounded weapon-scaled blow.
-        event.setAmount(event.getAmount() + (float) (speedBonus
-                * TroopStatService.chargeMultiplier(rider)));
-    }
-
-    private static double chargeImpactDamage(AbstractRecruitEntity rider, RiderState state, double quality) {
-        double weapon = equippedMeleeDamage(rider);
-        double speedRatio = Math.min(1.75D, Math.max(0.0D,
-                state.lastSpeed / Math.max(0.01D, RTSServerConfig.CAVALRY_FULL_CHARGE_SPEED.get())));
-        double chargeMultiplier = TroopStatService.chargeMultiplier(rider);
-        return RTSServerConfig.CAVALRY_CHARGE_DAMAGE.get() * quality * chargeMultiplier
-                + weapon
-                + weapon * speedRatio * quality * chargeMultiplier;
+        // One resolution for every charge contact: ChargeImpact via the charge owner. The
+        // ordinary hit already carries the weapon's own damage and armour still applies.
+        event.setAmount(event.getAmount() + (float) ChargeManager.resolveContact(
+                rider, victim, quality, equippedMeleeDamage(rider)));
     }
 
     private static double equippedMeleeDamage(AbstractRecruitEntity rider) {
@@ -225,26 +211,10 @@ public final class CavalryCombatManager {
         if (now - LAST_PRESSURE.getOrDefault(group, Long.MIN_VALUE / 4) >= 20) {
             LAST_PRESSURE.put(group, now);
             double pressure = ranged ? RTSServerConfig.CAVALRY_RANGED_PRESSURE.get() : RTSServerConfig.CAVALRY_MELEE_PRESSURE.get();
-            BattleMechanicsManager.adjustGroupMorale(level, group, (float) -pressure);
+            // Grouped, once per second per defending regiment, through the shared shock ledger.
+            BattleMechanicsManager.applyShock(level, group, "cavalry-pressure:" + (now / 20L), pressure);
         }
-        RiderState state = RIDERS.get(rider.getUUID());
-        if (state != null && victim.getUUID().equals(state.hitVictim) && now == state.hitTick && state.hitQuality > 0.0D) {
-            double shock = ranged ? RTSServerConfig.CAVALRY_RANGED_SHOCK.get() : RTSServerConfig.CAVALRY_MELEE_SHOCK.get();
-            ShockWindow window = LAST_SHOCK.get(group);
-            if (window == null || now - window.started >= 40) {
-                window = new ShockWindow(now);
-                LAST_SHOCK.put(group, window);
-            }
-            // The strongest contact in this wave sets the total shock. A weak first
-            // rider cannot block a proper charge, and 100 simultaneous horses do not
-            // multiply group morale damage by 100.
-            double desired = shock * state.hitQuality
-                    * TroopStatService.chargeMultiplier(rider)
-                    * (TacticalCombatManager.rearImpact(rider, victim) ? 2.0D : 1.0D);
-            double extra = Math.max(0.0D, desired - window.applied);
-            window.applied = Math.max(window.applied, desired);
-            BattleMechanicsManager.adjustGroupMorale(level, group, (float) -extra);
-        }
+        // Contact shock is resolved once per charge by ChargeManager.resolveContact.
     }
 
     private static boolean validFootEnemy(AbstractRecruitEntity rider, AbstractRecruitEntity victim) {
@@ -295,7 +265,6 @@ public final class CavalryCombatManager {
     public static void onStop(ServerStoppedEvent event) {
         for (RiderState state : RIDERS.values()) removeMountModifiers(state.mount);
         RIDERS.clear();
-        LAST_SHOCK.clear();
         LAST_PRESSURE.clear();
     }
 
@@ -316,9 +285,4 @@ public final class CavalryCombatManager {
         RiderState(Mob mount, ServerLevel level) { this.mount = mount; this.level = level; }
     }
 
-    private static final class ShockWindow {
-        final long started;
-        double applied;
-        ShockWindow(long started) { this.started = started; }
-    }
 }

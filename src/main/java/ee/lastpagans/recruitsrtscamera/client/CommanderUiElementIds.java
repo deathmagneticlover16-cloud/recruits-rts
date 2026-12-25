@@ -10,16 +10,23 @@ public final class CommanderUiElementIds {
     public static final String HOVER_GROUP_TITLE = "hover.group_title";
     public static final String STAT_ENCUMBRANCE = "stat.encumbrance";
     public static final String STAT_FOOD_SUPPLY = "stat.food_supply";
-    public static final String STAT_DAMAGE = "stat.damage";
+    // Conditions (battlefield state, not ratings).
+    public static final String COND_MORALE = "cond.morale";
+    public static final String COND_COHESION = "cond.cohesion";
+    public static final String COND_EXHAUSTION = "cond.exhaustion";
+    public static final String COND_AMMUNITION = "cond.ammunition";
+    // The nine capabilities ("stat." + Capability.id()).
     public static final String STAT_MELEE_SKILL = "stat.melee_skill";
     public static final String STAT_MELEE_DEFENCE = "stat.melee_defence";
+    public static final String STAT_PROTECTION = "stat.protection";
     public static final String STAT_CHARGE_BONUS = "stat.charge_bonus";
-    public static final String STAT_SPEED = "stat.speed";
-    public static final String STAT_MORALE = "stat.morale";
-    public static final String STAT_FATIGUE = "stat.fatigue";
-    public static final String STAT_ACCURACY = "stat.accuracy";
-    public static final String STAT_AMMUNITION = "stat.ammunition";
-    public static final String STAT_RATE_OF_FIRE = "stat.rate_of_fire";
+    public static final String STAT_MISSILE_SKILL = "stat.missile_skill";
+    public static final String STAT_DISCIPLINE = "stat.discipline";
+    public static final String STAT_RESOLVE = "stat.resolve";
+    public static final String STAT_ENDURANCE = "stat.endurance";
+    public static final String STAT_MOBILITY = "stat.mobility";
+    public static final String HOVER_OFFICER = "hover.officer";
+    public static final String HOVER_REASONS = "hover.reasons";
     public static final String COMMAND_PACE = "command.pace";
     public static final String COMMAND_FORMATION = "command.formation";
     public static final String COMMAND_SELECTION_GROUP = "command.selection_group";

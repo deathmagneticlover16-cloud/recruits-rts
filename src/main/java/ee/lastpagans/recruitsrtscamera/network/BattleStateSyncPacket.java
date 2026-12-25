@@ -2,58 +2,129 @@ package ee.lastpagans.recruitsrtscamera.network;
 
 import ee.lastpagans.recruitsrtscamera.battle.GroupBattleSnapshot;
 import ee.lastpagans.recruitsrtscamera.client.ClientBattleState;
-import ee.lastpagans.recruitsrtscamera.troops.TroopStatProfile;
-import ee.lastpagans.recruitsrtscamera.troops.TroopStatistic;
+import ee.lastpagans.recruitsrtscamera.regiment.Capability;
+import ee.lastpagans.recruitsrtscamera.regiment.CapabilityValue;
+import ee.lastpagans.recruitsrtscamera.regiment.Encumbrance;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.network.NetworkEvent;
 
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+/**
+ * Owner-only regiment snapshot (protocol rts-camera-168). Sent by BattleMechanicsManager only to
+ * the owning player; enemy players never receive another player's capabilities, training or
+ * officer data.
+ */
 public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
+    public static final int MAX_GROUPS = 128;
+    private static final int MAX_NAME = 64;
+
     public BattleStateSyncPacket {
         groups = Map.copyOf(groups);
     }
 
     public static void encode(BattleStateSyncPacket packet, FriendlyByteBuf buffer) {
-        buffer.writeVarInt(packet.groups.size());
-        packet.groups.forEach((id, state) -> {
-            buffer.writeUUID(id);
-            buffer.writeFloat(state.fatigue());
-            buffer.writeFloat(state.morale());
-            buffer.writeByte(state.moraleState());
-            buffer.writeVarInt(Math.max(0, state.combatBaseline()));
-            buffer.writeVarInt(Math.max(0, state.currentCount()));
-            buffer.writeBoolean(state.routedThisBattle());
-            for (TroopStatistic statistic : TroopStatistic.values()) {
-                buffer.writeFloat((float) state.statistics().value(statistic));
+        int count = Math.min(MAX_GROUPS, packet.groups.size());
+        buffer.writeVarInt(count);
+        int written = 0;
+        for (Map.Entry<UUID, GroupBattleSnapshot> entry : packet.groups.entrySet()) {
+            if (written++ >= count) break;
+            GroupBattleSnapshot s = entry.getValue();
+            buffer.writeUUID(entry.getKey());
+            buffer.writeVarInt(Math.max(0, s.currentCount()));
+            buffer.writeVarInt(Math.max(0, s.combatBaseline()));
+            buffer.writeBoolean(s.routedThisBattle());
+            buffer.writeFloat(s.morale());
+            buffer.writeByte(s.moraleState());
+            buffer.writeFloat(s.cohesion());
+            buffer.writeFloat(s.exhaustion());
+            buffer.writeFloat(s.ammunitionPerShooter());
+            buffer.writeFloat(s.missileShare());
+            for (Capability capability : Capability.values()) {
+                CapabilityValue v = s.capabilities().get(capability);
+                buffer.writeBoolean(v.available());
+                if (!v.available()) continue;
+                buffer.writeFloat((float) v.base());
+                buffer.writeFloat((float) v.training());
+                buffer.writeFloat((float) v.equipment());
+                buffer.writeFloat((float) v.condition());
+                buffer.writeFloat((float) v.value());
             }
-            buffer.writeFloat(state.carriedWeight());
-            buffer.writeFloat(state.carryCapacity());
-            buffer.writeFloat(state.foodSupply());
-        });
+            buffer.writeFloat(s.carriedWeight());
+            buffer.writeFloat(s.carryCapacity());
+            buffer.writeFloat(s.pooledLoadRatio());
+            buffer.writeByte(s.encumbrance().ordinal());
+            buffer.writeFloat(s.foodPerMan());
+            buffer.writeByte(s.order());
+            buffer.writeByte(s.chargePhase());
+            buffer.writeVarInt(s.reasons());
+            GroupBattleSnapshot.OfficerView officer = s.officer();
+            buffer.writeBoolean(officer != null);
+            if (officer != null) {
+                buffer.writeUtf(clip(officer.name()), MAX_NAME);
+                buffer.writeFloat(officer.foot());
+                buffer.writeFloat(officer.mounted());
+                buffer.writeFloat(officer.missile());
+                buffer.writeFloat(officer.leadership());
+                buffer.writeByte(officer.trainingStatus());
+                buffer.writeBoolean(officer.dynastyName() != null);
+                if (officer.dynastyName() != null) buffer.writeUtf(clip(officer.dynastyName()), MAX_NAME);
+            }
+        }
+    }
+
+    private static String clip(String value) {
+        if (value == null) return "";
+        return value.length() > MAX_NAME ? value.substring(0, MAX_NAME) : value;
     }
 
     public static BattleStateSyncPacket decode(FriendlyByteBuf buffer) {
-        int size = Math.max(0, Math.min(128, buffer.readVarInt()));
+        int size = Math.max(0, Math.min(MAX_GROUPS, buffer.readVarInt()));
         Map<UUID, GroupBattleSnapshot> groups = new LinkedHashMap<>();
         for (int i = 0; i < size; i++) {
             UUID id = buffer.readUUID();
-            float fatigue = buffer.readFloat();
+            int current = buffer.readVarInt();
+            int baseline = buffer.readVarInt();
+            boolean routed = buffer.readBoolean();
             float morale = buffer.readFloat();
             int moraleState = buffer.readByte();
-            int baseline = buffer.readVarInt();
-            int current = buffer.readVarInt();
-            boolean routed = buffer.readBoolean();
-            TroopStatProfile.Builder statistics = TroopStatProfile.builder();
-            for (TroopStatistic statistic : TroopStatistic.values()) {
-                statistics.set(statistic, buffer.readFloat());
+            float cohesion = buffer.readFloat();
+            float exhaustion = buffer.readFloat();
+            float ammo = buffer.readFloat();
+            float missileShare = buffer.readFloat();
+            EnumMap<Capability, CapabilityValue> capabilities = new EnumMap<>(Capability.class);
+            for (Capability capability : Capability.values()) {
+                if (!buffer.readBoolean()) {
+                    capabilities.put(capability, CapabilityValue.unavailable(capability));
+                    continue;
+                }
+                capabilities.put(capability, new CapabilityValue(capability, true, buffer.readFloat(),
+                        buffer.readFloat(), buffer.readFloat(), buffer.readFloat(), buffer.readFloat()));
             }
-            groups.put(id, new GroupBattleSnapshot(fatigue, morale, moraleState,
-                    baseline, current, routed, statistics.build(),
-                    buffer.readFloat(), buffer.readFloat(), buffer.readFloat()));
+            float weight = buffer.readFloat();
+            float capacity = buffer.readFloat();
+            float ratio = buffer.readFloat();
+            Encumbrance encumbrance = Encumbrance.fromWire(buffer.readByte());
+            float food = buffer.readFloat();
+            int order = buffer.readByte();
+            int chargePhase = buffer.readByte();
+            int reasons = buffer.readVarInt();
+            GroupBattleSnapshot.OfficerView officer = null;
+            if (buffer.readBoolean()) {
+                String name = buffer.readUtf(MAX_NAME);
+                float foot = buffer.readFloat(), mounted = buffer.readFloat(), missile = buffer.readFloat(),
+                        leadership = buffer.readFloat();
+                int status = buffer.readByte();
+                String dynasty = buffer.readBoolean() ? buffer.readUtf(MAX_NAME) : null;
+                officer = new GroupBattleSnapshot.OfficerView(name, foot, mounted, missile, leadership, status, dynasty);
+            }
+            groups.put(id, new GroupBattleSnapshot(current, baseline, routed, morale, moraleState, cohesion,
+                    exhaustion, ammo, missileShare, capabilities, weight, capacity, ratio, encumbrance, food,
+                    order, chargePhase, reasons, officer));
         }
         return new BattleStateSyncPacket(groups);
     }

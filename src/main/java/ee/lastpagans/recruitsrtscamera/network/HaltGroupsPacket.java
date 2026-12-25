@@ -63,6 +63,7 @@ public record HaltGroupsPacket(List<UUID> groupIds) {
         if (groups.isEmpty()) {
             return;
         }
+        if (!ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.request(sender, groups.keySet(), ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.HOLD)) return;
         RouteManager.cancel(sender, packet.groupIds);
         RTSGroupAttackManager.cancelOwned(sender, packet.groupIds);
         RTSMovementBoostManager.cancelForcedOrders(packet.groupIds);

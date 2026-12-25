@@ -13,7 +13,7 @@ import java.util.function.Supplier;
 
 public record TacticsControlPacket(List<UUID> groupIds, Action action) {
     public enum Action {
-        SKIRMISH_ON, SKIRMISH_OFF, MOUNT, DISMOUNT
+        SKIRMISH_ON, SKIRMISH_OFF, MOUNT, DISMOUNT, WITHDRAW
     }
     public TacticsControlPacket {
         groupIds = List.copyOf(groupIds.subList(0, Math.min(groupIds.size(), ServerGroupResolver.MAX_GROUPS_PER_ORDER)));
@@ -42,6 +42,17 @@ public record TacticsControlPacket(List<UUID> groupIds, Action action) {
         if (!ServerPacketGuard.allow(sender)) return;
         Map<UUID, List<AbstractRecruitEntity>> groups = ServerGroupResolver.resolve(sender, p.groupIds);
         if (groups.isEmpty()) return;
+        if (p.action == Action.WITHDRAW) {
+            // Withdraw is an emergency action, not a routine order: the rout pipeline carries
+            // it out, the survivors always rally, and routine orders are refused meanwhile.
+            for (var entry : groups.entrySet()) {
+                ee.lastpagans.recruitsrtscamera.battle.RoutedGroupManager.begin(sender.serverLevel(), entry.getKey(),
+                        sender.getUUID(), entry.getValue(), true);
+            }
+            sender.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                    "Withdrawing " + groups.size() + " regiment(s); they will rally and hold."), true);
+            return;
+        }
         TacticalOrders.execute(sender, groups, p.action);
         RTSCameraNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender), TacticsStateSyncPacket.forPlayer(sender));
     }

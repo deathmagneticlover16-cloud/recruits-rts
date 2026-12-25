@@ -1,0 +1,32 @@
+package ee.lastpagans.recruitsrtscamera.api.officer;
+
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * An RTS-owned fact about an officer's service, offered to the provider. It describes what
+ * happened (domain, acquired personal expertise, eligible service); it is not a request to
+ * change family knowledge. The provider decides what, if anything, becomes dynastic knowledge.
+ *
+ * @param summaryId stable, unique id; delivering the same id twice must have no extra effect
+ * @param externalOfficerId the provider's officer id this summary concerns
+ * @param recruitUuid the bound Commander Recruit
+ * @param sequence per-officer sequence number, increasing
+ * @param serviceMinutes eligible service minutes covered by this summary (bounded)
+ * @param expertise the officer's personal expertise per domain at the end of the period (0..100)
+ * @param expertiseGained personal expertise gained during the period per domain (bounded deltas)
+ */
+public record OfficerServiceSummary(
+        UUID summaryId,
+        String externalOfficerId,
+        UUID recruitUuid,
+        long sequence,
+        double serviceMinutes,
+        Map<MilitaryDomain, Double> expertise,
+        Map<MilitaryDomain, Double> expertiseGained
+) {
+    public OfficerServiceSummary {
+        expertise = expertise == null ? Map.of() : Map.copyOf(expertise);
+        expertiseGained = expertiseGained == null ? Map.of() : Map.copyOf(expertiseGained);
+    }
+}

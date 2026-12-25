@@ -71,8 +71,8 @@ icy_horse_sounds = source("src/main/java/ee/lastpagans/recruitsrtscamera/compat/
 mount_push = source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/RTSMountEntityPushMixin.java")
 mount_control = source("src/main/java/ee/lastpagans/recruitsrtscamera/movement/RTSMountControlRegistry.java")
 scheduler = source("src/main/java/ee/lastpagans/recruitsrtscamera/runtime/RecruitAIScheduler.java")
-stats = source("src/main/java/ee/lastpagans/recruitsrtscamera/troops/TroopStatistic.java")
-stat_registry = source("src/main/java/ee/lastpagans/recruitsrtscamera/troops/TroopStatRegistry.java")
+stats = source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/Capability.java")
+capability_math = source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/CapabilityMath.java")
 stat_service = source("src/main/java/ee/lastpagans/recruitsrtscamera/troops/TroopStatService.java")
 food_carry = source("src/main/java/ee/lastpagans/recruitsrtscamera/troops/RecruitFoodCarryManager.java")
 equipment_compat = source("src/main/java/ee/lastpagans/recruitsrtscamera/compat/TroopEquipmentCompat.java")
@@ -82,7 +82,7 @@ world_renderer = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/Ta
 render_scene = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/TacticalRenderScene.java")
 runtime_registry = source("src/main/java/ee/lastpagans/recruitsrtscamera/runtime/RecruitRuntimeRegistry.java")
 spatial_index = source("src/main/java/ee/lastpagans/recruitsrtscamera/runtime/RecruitSpatialIndex.java")
-doctrine = source("src/main/java/ee/lastpagans/recruitsrtscamera/formation/FormationDoctrineManager.java")
+mass = source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/BattlefieldMassManager.java")
 terrain_cache = source("src/main/java/ee/lastpagans/recruitsrtscamera/navigation/TacticalTerrainCache.java")
 server_config = source("src/main/java/ee/lastpagans/recruitsrtscamera/config/RTSServerConfig.java")
 language = source("src/main/resources/assets/recruits_rts_camera/lang/en_us.json")
@@ -389,13 +389,13 @@ require(overlay, "cardSelectionAnchor", "unit cards need a stable plain-click an
 require(facade, "Select the inclusive interval in the full ordered card list, across pages.",
         "range selection must use the full ordered card list")
 require(ui_ids, 'MAIN_COMMAND_BAR = "main.command_bar"', "command bar needs a stable semantic ID")
-require(ui_ids, 'STAT_FATIGUE = "stat.fatigue"', "fatigue bar needs a stable semantic ID")
+require(ui_ids, 'COND_EXHAUSTION = "cond.exhaustion"', "exhaustion bar needs a stable semantic ID")
 require(ui_registry, "public static List<Element> snapshot()", "UI editor needs a public element snapshot")
-require(overlay, "renderHoveredUnitStats(graphics, groups)", "hovered units need the ten-stat inspector")
-require(overlay, "for (TroopStatistic statistic : TroopStatistic.values())",
-        "hover inspector must render every troop-wide statistic")
-require(overlay, "CommanderUiRegistry.record(statistic.id(), groupId",
-        "hover stat bars must expose their semantic stat IDs")
+require(overlay, "renderHoveredUnitStats(graphics, groups)", "hovered units need the regiment inspector")
+require(overlay, "for (Capability capability : Capability.values())",
+        "hover inspector must render all nine capabilities")
+require(overlay, "CommanderUiRegistry.record(capability.uiId(), groupId",
+        "capability bars must expose their semantic stat IDs")
 require(overlay, "RTSCameraController.commanderMostRecentSelectedGroup()",
         "the stat inspector must remain on the most recently selected group after hover ends")
 require(controller, "repairMostRecentSelection(groupId)",
@@ -411,10 +411,11 @@ require(formation, "for (UUID id : state.orderedMemberIds)", "formation member o
 resolve_members = formation[formation.index("private static List<AbstractRecruitEntity> resolveMembers"):
                             formation.index("private static AbstractRecruitEntity resolve(")]
 forbid(resolve_members, ".sort(", "formation members must not be sorted every tick")
-require(battle, "Math.abs(existing.getAmount() - amount) <= 1.0E-6D",
+require(battle, "Math.abs(existing.getAmount() - speedPenalty) <= 1.0E-6D",
         "fatigue modifiers must remain untouched when their effective value is unchanged")
-require(doctrine, "existing.getOperation() == operation",
-        "doctrine modifiers must remain untouched when their effective value is unchanged")
+require(mass, "Math.abs(existing.getAmount() - amount) < 1.0E-6D",
+        "battlefield mass must remain untouched when its value is unchanged")
+require(mass, "RTSModifierIds.LEGACY", "retired doctrine/fatigue-damage modifiers must be stripped on load")
 require(battle, "LAST_POSITIONS.clear();", "battle runtime positions must clear at server stop")
 require(rumble, "LAST_MOUNT_SAMPLE.keySet().removeIf", "stale mount samples must be pruned while running")
 require(selection_groups, "key == GLFW.GLFW_KEY_BACKSPACE", "Backspace must unbind a direct group hotkey")
@@ -450,22 +451,25 @@ require(movement, "GROUP_ACCELERATION_PER_TICK = 0.015D",
         "formation pace changes need a bounded shared acceleration")
 require(movement, "replacement.currentStep = previous.currentStep",
         "Walk-to-Run must carry the current anchor speed across mode replacement")
-require(movement, "TacticalCombatManager.chargeAcceleration(recruit)",
-        "mounted charges must progressively accelerate")
-require(tactical, "return 1.10D + 0.30D * exponential;",
-        "melee charges must snowball to a bounded exponential speed bonus")
-require(tactical, "rearImpact(attacker, victim) ? 2.0D : 1.0D",
-        "rear charge impacts must apply double morale shock")
-require(cavalry_combat, "TacticalCombatManager.rearImpact(rider, victim) ? 2.0D : 1.0D",
-        "mounted rear impacts must apply double morale shock")
+require(movement, "ChargeManager.speedFactor(recruit)",
+        "mounted charges accelerate only from measured charge momentum")
+charge_manager = source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/ChargeManager.java")
+require(tactical, "ChargeManager.applyFootSpeed(recruit)",
+        "foot charge acceleration must come from the charge owner")
+require(charge_manager, "runtime.session.phase() != ChargeSession.Phase.ACCELERATING) return 1.0D",
+        "charge speed must apply only while accelerating, never after contact")
+require(charge_manager, "TacticalCombatManager.rearImpact(attacker, victim) || sideImpact(attacker, victim)",
+        "flank and rear contacts must count as unbraced for every charge")
+require(charge_manager, "runtime.session.claimShock(victimGroup)",
+        "a charge shocks each victim regiment at most once")
 require(attack, "FormationRuntime.retargetFormationImmediately",
         "attack approaches must replace an obsolete route while preserving formation slots")
 require(attack, "if (state.approachKind != ApproachKind.DIRECT)",
         "infantry and cavalry must release from approach formation when melee contact begins")
 require(mode_packet, "FormationStateSyncPacket.forPlayer(sender)",
         "entering RTS mode must restore saved loose-spacing state")
-require(attack_packet, "import ee.lastpagans.recruitsrtscamera.combat.TacticalCombatManager;",
-        "charge-order timing must import its declaring combat manager")
+require(attack_packet, "ChargeManager.start(", "charge orders must open a charge session")
+require(attack_packet, "RegimentOrderRegistry.request(", "attack orders must pass the single order authority")
 require(animation_hints, 'MOVEMENT_KEY = "RecruitsRTSMovementState"',
         "animation integrations need a stable semantic movement-state key")
 require(animation_hints, "public enum MovementState { IDLE, WALKING, RUNNING }",
@@ -568,21 +572,17 @@ require(scheduler, "SERVER_TICK_WORK_BUDGET_NANOS = 8_000_000L",
         "recovery paths need an aggregate tick-time guard during initial cohesion")
 require(overlay, "COMMAND_CAVALRY_WEDGE", "cavalry wedge needs a stable command-bar element")
 require(overlay, "bodyguardFollow, cavalryWedge", "cavalry wedge must be the right-most command")
-for stat_id in ("stat.damage", "stat.melee_skill", "stat.melee_defence", "stat.charge_bonus", "stat.speed",
-                "stat.morale", "stat.fatigue", "stat.accuracy", "stat.ammunition", "stat.rate_of_fire"):
-    require(stats, '"' + stat_id + '"', "all ten troop-wide statistics must have stable IDs")
-require(stats, "public String description()", "troop statistics must expose their documented meaning")
-require(stats, "public static TroopStatistic fromId", "future editors need stable statistic lookup by semantic ID")
-require(stats, '50.0D, 110.0D, true', "morale metadata must expose its exceptional-leadership ceiling")
-require(overlay, "renderTroopStatisticTooltip", "the unit inspector must expose stat descriptions")
-require(overlay, "statistic.maximum()", "stat progress bars must respect per-stat display ranges")
-for stat_id in ("damage", "melee_skill", "melee_defence", "charge_bonus", "speed", "morale",
-                "fatigue", "accuracy", "ammunition", "rate_of_fire"):
-    require(language, '"recruits_rts_camera.stat.' + stat_id + '.description"',
-            "each troop statistic needs a localizable description")
-require(stat_registry, "Map<UUID, TroopStatProfile>", "statistics must be stored per troop group")
-require(stat_registry, "replace(Map<UUID, TroopStatProfile>",
-        "the registry must expose the authoritative live group-stat snapshot")
+for stat_id in ("melee_skill", "melee_defence", "protection", "charge_bonus", "missile_skill",
+                "discipline", "resolve", "endurance", "mobility"):
+    require(stats, '"' + stat_id + '"', "all nine capabilities must have stable IDs")
+require(stats, "public String description()", "capabilities must expose their documented meaning")
+require(stats, "public static Capability fromId", "future editors need stable capability lookup by semantic ID")
+for removed in ("DAMAGE(", "RATE_OF_FIRE", "AMMUNITION(", "SPEED(", "MORALE(", "FATIGUE("):
+    forbid(stats, removed, "removed stat " + removed + " must not return as a capability")
+require(overlay, "capabilityTooltip", "the inspector must explain capability contributions")
+require(overlay, "capability.maximum()", "capability bars must respect per-capability display ranges")
+require(capability_math, "public static Map<Capability, CapabilityValue> evaluate",
+        "one capability pipeline must produce every soldier rating")
 require(stat_service, "for (int slot = 0; slot < inventory.getContainerSize(); slot++)",
         "encumbrance must include equipped items and every recruit cargo slot")
 require(stat_service, "count * 0.04D", "ordinary ammunition must remain light per projectile")
@@ -597,11 +597,9 @@ require(food_carry, "recruit.spawnAtLocation(dropped",
         "food beyond the carry ceiling must be returned to the world rather than deleted")
 require(stat_service, "LivingAttackEvent", "melee skill and defence must resolve real melee hit chances")
 require(stat_service, "projectile.setDeltaMovement", "accuracy must affect real recruit projectiles")
-require(stat_service, "double base = 110.0D", "unarmored foot formations must have 110 speed")
-require(stat_service, "double armorPenalty = armor * 2.5D",
-        "four armor points must reduce formation speed from 110 to 100")
-forbid(stat_service, "movement.getValue() * 200.0D",
-       "walking and running modifiers must never change maximum formation speed")
+require(stat_service, "FOOT_REFERENCE_SPEED = 0.30D", "Mobility 100 must equal native recruit foot speed")
+require(stat_service, "CapabilityMath.evaluate(", "soldier capabilities must come from the single pipeline")
+forbid(stat_service, "getXpLevel()", "XP must not feed capabilities directly after migration")
 require(stat_service, "TroopEquipmentCompat.equippedCombatWeapon(recruit)",
         "live stats must follow weapons parked in a recruit's offhand")
 require(equipment_compat, '"musketmod"', "Musket Mod must have direct optional integration")
@@ -619,23 +617,21 @@ require(equipment_compat, "RuntimeException | LinkageError ignored",
         "foreign reflection and linkage failures must be contained during discovery")
 require(stat_service, "if (Double.isFinite(integratedWeight)) return count * integratedWeight;",
         "failed optional weight lookup must retain the normal equipment-weight fallback")
-require(stat_service, "TroopEquipmentCompat.meleeDamage(weapon, recruit.getAttackDamage())",
-        "Damage must report melee damage rather than musket projectile damage")
 require(equipment_compat, "isMusketGun(off)", "Musket Rest offhand parking must remain visible to stats")
 for mod_id in ("musketmod", "magistuarmory", "slavicarmory", "darkagesarmory",
                "magistuarmoryaddon", "antiquelegacy"):
     require(source("src/main/resources/META-INF/mods.toml"), 'modId="' + mod_id + '"',
             "supplied equipment integration needs optional load ordering for " + mod_id)
-require(cavalry_combat, "TroopStatService.chargeMultiplier(rider)",
-        "charge bonus must affect cavalry impact damage and morale shock")
-require(tactical, "TroopStatService.chargeMultiplier(attacker)",
-        "charge bonus must affect foot charge damage and morale shock")
+require(cavalry_combat, "ChargeManager.resolveContact(", "cavalry contacts must resolve through the charge owner")
+forbid(cavalry_combat, "* 1.35F", "the flat cavalry melee edge was removed")
+forbid(tactical, "onChargeDamage", "the duplicate foot charge damage path was removed")
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/network/BattleStateSyncPacket.java"),
-        "for (TroopStatistic statistic : TroopStatistic.values())",
-        "all live troop statistics must synchronize to Commander")
-require(overlay, "battle.statistics().value(statistic)", "the inspector must use synchronized real statistics")
+        "for (Capability capability : Capability.values())",
+        "all nine capabilities must synchronize to Commander")
+require(overlay, "battle.capabilities().get(capability)", "the inspector must use synchronized real capabilities")
 require(overlay, "battle.carriedWeight()", "the inspector must expose carried weight and capacity")
-require(overlay, "battle.foodSupply()", "the inspector must expose remaining food supply")
+require(overlay, "battle.foodPerMan()", "the inspector must expose food per man")
+require(overlay, "encumbrance.label()", "the inspector must show the encumbrance state")
 require(spatial_index, "RecruitRuntimeRegistry.loaded(level)",
         "stage four needs one shared position-correct spatial snapshot per level tick")
 require(spatial_index, "public static List<AbstractRecruitEntity> within",
@@ -644,9 +640,11 @@ require(cavalry_combat, "RecruitSpatialIndex.within", "cavalry impact scans must
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/combat/ProjectileAwarenessManager.java"),
         "RecruitSpatialIndex.within", "projectile corridors must use the shared grid")
 require(battle, "FATIGUE_GAIN_SCALE = 1.0D / 2.3D", "battle fatigue growth must be 2.3x slower")
-require(battle, "ROUTING_MORALE = 4.0F", "ordinary rout susceptibility must be halved")
-require(battle, "ARCHER_MELEE_ROUTING_MORALE = 8.0F",
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleMath.java"), "ROUT = 4.0F",
+        "ordinary rout susceptibility must stay at 4")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleMath.java"), "ROUT_RANGED_IN_MELEE = 8.0F",
         "archer-heavy groups caught in melee must retain their stronger rout vulnerability")
+require(battle, "state.ledger.admit(key, rawShock, now)", "every morale shock must pass the shared ledger")
 require(battle, "TacticalCombatManager.ranged(recruit)",
         "archer melee vulnerability must use the actual tactical ranged classification")
 require(battle, "import ee.lastpagans.recruitsrtscamera.combat.TacticalCombatManager;",
@@ -823,9 +821,9 @@ require(overlay, "if (!unitStatisticsVisible()) return;",
         "the Unit Statistics setting must control the live statistics panel")
 require(cavalry_combat, "equippedMeleeDamage", "cavalry impact must include its equipped weapon")
 require(cavalry_combat, "state.lastSpeed", "cavalry impact must scale from measured travel speed")
-require(tactical, "Math.expm1", "charge acceleration must grow exponentially for the shared infantry/cavalry system")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/ChargeSession.java"), "genuineAdvance", "charge momentum must come only from a measured genuine advance")
 require(stat_service, "movementPenalty /= 1.75D", "mounted carried weight impact must be 1.75x lower")
-require(network, 'PROTOCOL = "rts-camera-167"', "route sync with final slots requires protocol 167")
+require(network, 'PROTOCOL = "rts-camera-168"', "regiment snapshot (conditions, nine capabilities, officer) requires protocol 168")
 require(pathfinder, "supportedRiseAhead", "mounted movement needs an early collision-backed rise probe")
 require(steering, "Math.max(current.y, 0.52D)",
         "local mounted steering must actively lift over a verified one-block rise")
@@ -965,8 +963,6 @@ require(controller,
         "aura radii must only appear while Space is held")
 require(morale_sync, "RTSMoraleItemSavedData", "runtime standards must synchronize for client aura detection")
 require(client_events, "ClientMoraleItemState.clear()", "runtime morale-item client state must clear on logout")
-require(tactical, "Math.expm1(3.0D * progress)",
-        "infantry and cavalry charge speed must retain exponential growth")
 volley = source("src/main/java/ee/lastpagans/recruitsrtscamera/combat/FormationVolleyManager.java")
 bow_volley = source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/BowVolleyMixin.java")
 crossbow_volley = source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/CrossbowVolleyMixin.java")
@@ -1230,8 +1226,8 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.24.16-server.1", "semantic version must be updated")
-require(controller, "0.24.16-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.24.16-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.25.0-server.1", "semantic version must be updated")
+require(controller, "0.25.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.25.0-server.1.jar", "build helper version must be updated")
 
-print("0.24.16-server.1 source contracts passed")
+print("0.25.0-server.1 source contracts passed")

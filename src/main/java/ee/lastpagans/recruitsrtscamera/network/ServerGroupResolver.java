@@ -46,6 +46,7 @@ final class ServerGroupResolver {
         Map<UUID, List<AbstractRecruitEntity>> result = new LinkedHashMap<>();
         int total = 0;
 
+        boolean rejectedNotice = false;
         for (RecruitsGroup group : RecruitsGroupsSaveData.get(level).getAllGroups()) {
             if (group == null || group.removed || !requested.contains(group.getUUID())) {
                 continue;
@@ -57,6 +58,15 @@ final class ServerGroupResolver {
             // packet or hidden selected UUID may not issue a fresh order until a new battle
             // session/rally has returned the group to command.
             if (BattleMechanicsManager.isGroupRouting(group.getUUID())) {
+                // Rout and withdrawal outrank every routine order; tell the player why once.
+                if (!rejectedNotice) {
+                    rejectedNotice = true;
+                    sender.displayClientMessage(Component.literal(
+                            ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.reason(ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.command(group.getUUID())
+                                    == ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Command.WITHDRAWING
+                                    ? ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Verdict.REJECTED_WITHDRAWING
+                                    : ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Verdict.REJECTED_ROUTED)), true);
+                }
                 continue;
             }
 

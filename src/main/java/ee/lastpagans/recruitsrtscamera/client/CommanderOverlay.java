@@ -5,7 +5,10 @@ import ee.lastpagans.recruitsrtscamera.formation.ArmyPreset;
 import ee.lastpagans.recruitsrtscamera.config.RTSClientConfig;
 import ee.lastpagans.recruitsrtscamera.advisor.AdvisorClient;
 import ee.lastpagans.recruitsrtscamera.math.ScreenProjection;
-import ee.lastpagans.recruitsrtscamera.troops.TroopStatistic;
+import ee.lastpagans.recruitsrtscamera.battle.GroupBattleSnapshot;
+import ee.lastpagans.recruitsrtscamera.regiment.Capability;
+import ee.lastpagans.recruitsrtscamera.regiment.CapabilityValue;
+import ee.lastpagans.recruitsrtscamera.regiment.Encumbrance;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.ChatScreen;
@@ -469,13 +472,13 @@ public final class CommanderOverlay {
                     view.selected() ? GOLD : 0xFFC8C3B7, false);
 
             if (view.averageMorale() >= 0.0F) {
-                CommanderUiRegistry.record(CommanderUiElementIds.STAT_MORALE, view.groupId(),
+                CommanderUiRegistry.record(CommanderUiElementIds.COND_MORALE, view.groupId(),
                         b.x1() + 5, b.y2() + 1, CARD_WIDTH - 10, CARD_MORALE_HEIGHT, view.averageMorale());
                 renderMoraleBar(graphics, b.x1() + 5, b.y2() + 1,
                         CARD_WIDTH - 10, view.averageMorale());
             }
             if (view.averageFatigue() >= 0.0F) {
-                CommanderUiRegistry.record(CommanderUiElementIds.STAT_FATIGUE, view.groupId(),
+                CommanderUiRegistry.record(CommanderUiElementIds.COND_EXHAUSTION, view.groupId(),
                         b.x1() + 5, b.y2() + 4, CARD_WIDTH - 10, CARD_FATIGUE_HEIGHT, view.averageFatigue());
                 renderFatigueBar(graphics, b.x1() + 5, b.y2() + 4,
                         CARD_WIDTH - 10, view.averageFatigue());
@@ -509,7 +512,11 @@ public final class CommanderOverlay {
         }
     }
 
-    /** Middle-right group inspector. Eight values remain presentation placeholders for now. */
+    /**
+     * Middle-right regiment inspector: Conditions (Morale, Cohesion, Exhaustion, Ammunition when
+     * relevant), then the nine capabilities, then Encumbrance and Food per man, then officer and
+     * reason lines. Everything comes from the server snapshot; nothing is invented client-side.
+     */
     private static void renderHoveredUnitStats(
             GuiGraphics graphics,
             List<RTSCommandFacade.UnitCardView> groups
@@ -528,10 +535,15 @@ public final class CommanderOverlay {
             }
         }
         if (hovered == null) return;
+        GroupBattleSnapshot battle = ClientBattleState.get(hovered.groupId());
 
-        int rowsHeight = TroopStatistic.values().length * (HOVER_STAT_BAR_HEIGHT + HOVER_STAT_ROW_GAP)
-                - HOVER_STAT_ROW_GAP;
-        int panelHeight = 47 + rowsHeight + 8;
+        boolean ammoRow = battle != null && battle.ammunitionPerShooter() >= 0.0F;
+        int conditionRows = 3 + (ammoRow ? 1 : 0);
+        int rowStep = HOVER_STAT_BAR_HEIGHT + HOVER_STAT_ROW_GAP;
+        List<String> reasons = battle == null ? List.of() : reasonLines(battle);
+        int officerLines = battle == null || battle.officer() == null ? 0 : (battle.officer().dynastyName() != null ? 3 : 2);
+        int panelHeight = 18 + 11 + conditionRows * rowStep + 11 + Capability.values().length * rowStep
+                + 6 + 20 + officerLines * 10 + reasons.size() * 10 + 8;
         int x = Math.max(6, virtualGuiWidth() - HOVER_STATS_WIDTH - 8);
         int preferredY = (virtualGuiHeight() - panelHeight) / 2;
         int bottomLimit = virtualGuiHeight() - PANEL_HEIGHT - 8;
@@ -552,141 +564,231 @@ public final class CommanderOverlay {
         drawCenteredTrimmed(graphics, title, panel.x1() + 8, panel.y1() + 7,
                 panel.width() - 16, 0xFFFFE8AC);
 
-        ee.lastpagans.recruitsrtscamera.battle.GroupBattleSnapshot battle = ClientBattleState.get(hovered.groupId());
-        String load = battle == null ? "Load —"
-                : "Load " + oneDecimal(battle.carriedWeight()) + " / " + oneDecimal(battle.carryCapacity());
-        float loadRatio = battle == null || battle.carryCapacity() <= 0.0F ? Float.NaN
-                : battle.carriedWeight() / battle.carryCapacity();
-        CommanderUiRegistry.record(CommanderUiElementIds.STAT_ENCUMBRANCE, hovered.groupId(),
-                panel.x1() + 8, panel.y1() + 18, panel.width() - 16, 9, loadRatio);
-        graphics.drawString(MC.font, load, panel.x1() + 8, panel.y1() + 18,
-                Float.isFinite(loadRatio) && loadRatio > 1.0F ? 0xFFE07A70 : MUTED, false);
-        String food = battle == null ? "Food / soldier —"
-                : "Food / soldier " + oneDecimal(battle.foodSupply());
-        CommanderUiRegistry.record(CommanderUiElementIds.STAT_FOOD_SUPPLY, hovered.groupId(),
-                panel.x1() + 8, panel.y1() + 28, panel.width() - 16, 9,
-                battle == null ? Float.NaN : battle.foodSupply());
-        graphics.drawString(MC.font, food, panel.x1() + 8, panel.y1() + 28, MUTED, false);
-
-        int rowY = panel.y1() + 42;
-        TroopStatistic hoveredStatistic = null;
+        int left = panel.x1() + 8;
+        int rowY = panel.y1() + 20;
         int mouseX = guiMouseX();
         int mouseY = guiMouseY();
-        for (TroopStatistic statistic : TroopStatistic.values()) {
-            float value = hoveredStatValue(hovered, statistic);
-            renderHoveredStatRow(graphics, hovered.groupId(), statistic, value,
-                    panel.x1() + 8, rowY);
-            Bounds row = new Bounds(panel.x1() + 8, rowY,
-                    panel.x2() - 8, rowY + HOVER_STAT_BAR_HEIGHT);
-            if (RTSCommandFacade.commandCursor() && row.contains(mouseX, mouseY)) hoveredStatistic = statistic;
-            rowY += HOVER_STAT_BAR_HEIGHT + HOVER_STAT_ROW_GAP;
+        String[] tooltip = null;
+
+        graphics.drawString(MC.font, "Conditions", left, rowY, GOLD, false);
+        rowY += 11;
+        if (battle == null) {
+            graphics.drawString(MC.font, "Awaiting server report...", left, rowY, MUTED, false);
+            rowY += conditionRows * rowStep;
+        } else {
+            float morale = battle.morale();
+            String[] t = conditionRow(graphics, CommanderUiElementIds.COND_MORALE, hovered.groupId(), left, rowY,
+                    "Morale", morale, 100.0F, Integer.toString(Math.round(morale)),
+                    morale < 25.0F ? 0xFFD35B42 : morale < 50.0F ? 0xFFD7A84C : 0xFF6EA86A,
+                    new String[]{"Morale", "Willingness to keep fighting (native Recruit morale, 0-100).",
+                            "Shocks are reduced by Resolve; routs below 4 (8 for archers caught in melee).",
+                            "State: " + moraleStateName(battle.moraleState())}, mouseX, mouseY);
+            if (t != null) tooltip = t;
+            rowY += rowStep;
+            float cohesion = battle.cohesion() * 100.0F;
+            t = conditionRow(graphics, CommanderUiElementIds.COND_COHESION, hovered.groupId(), left, rowY,
+                    "Cohesion", cohesion, 100.0F, Math.round(cohesion) + "%",
+                    cohesion < 40.0F ? 0xFFD35B42 : cohesion < 70.0F ? 0xFFD7A84C : 0xFF6EA86A,
+                    new String[]{"Cohesion", "How well the regiment keeps its order right now.",
+                            "Falls when men leave their places, scatter or are hit by a charge;",
+                            "recovers at a rate set by Discipline. Feeds charge impact and bracing."}, mouseX, mouseY);
+            if (t != null) tooltip = t;
+            rowY += rowStep;
+            float exhaustion = battle.exhaustion();
+            t = conditionRow(graphics, CommanderUiElementIds.COND_EXHAUSTION, hovered.groupId(), left, rowY,
+                    "Exhaustion", exhaustion, 100.0F, Integer.toString(Math.round(exhaustion)),
+                    exhaustion >= 75.0F ? 0xFFD35B42 : exhaustion >= 45.0F ? 0xFFD7A84C : 0xFF6EA86A,
+                    new String[]{"Exhaustion", "Builds with running, fighting and heavy loads; Endurance slows it.",
+                            "Winded 32, Tired 58, Exhausted 82: slower movement and lower skills.",
+                            "Recovers while resting."}, mouseX, mouseY);
+            if (t != null) tooltip = t;
+            rowY += rowStep;
+            if (ammoRow) {
+                float ammo = battle.ammunitionPerShooter();
+                t = conditionRow(graphics, CommanderUiElementIds.COND_AMMUNITION, hovered.groupId(), left, rowY,
+                        "Ammunition", Math.min(ammo, 64.0F), 64.0F, oneDecimal(ammo) + "/man",
+                        ammo <= 0.0F ? 0xFFD35B42 : ammo < 8.0F ? 0xFFD7A84C : 0xFF6EA86A,
+                        new String[]{"Ammunition", "Real rounds carried, averaged over the regiment's shooters.",
+                                Math.round(battle.missileShare() * 100.0F) + "% of the men carry a ranged weapon."},
+                        mouseX, mouseY);
+                if (t != null) tooltip = t;
+                rowY += rowStep;
+            }
         }
-        if (hoveredStatistic != null) renderTroopStatisticTooltip(graphics, hoveredStatistic);
+
+        rowY += 2;
+        graphics.drawString(MC.font, "Capabilities", left, rowY, GOLD, false);
+        rowY += 11;
+        for (Capability capability : Capability.values()) {
+            CapabilityValue value = battle == null ? CapabilityValue.unavailable(capability)
+                    : battle.capabilities().get(capability);
+            renderCapabilityRow(graphics, hovered.groupId(), capability, value, left, rowY);
+            Bounds row = new Bounds(left, rowY, panel.x2() - 8, rowY + HOVER_STAT_BAR_HEIGHT);
+            if (RTSCommandFacade.commandCursor() && row.contains(mouseX, mouseY)) {
+                tooltip = capabilityTooltip(capability, value);
+            }
+            rowY += rowStep;
+        }
+
+        rowY += 4;
+        Encumbrance encumbrance = battle == null ? Encumbrance.LIGHT : battle.encumbrance();
+        String load = battle == null ? "Encumbrance —" : "Encumbrance: " + encumbrance.label();
+        CommanderUiRegistry.record(CommanderUiElementIds.STAT_ENCUMBRANCE, hovered.groupId(),
+                left, rowY, panel.width() - 16, 9, battle == null ? Float.NaN : battle.pooledLoadRatio());
+        graphics.drawString(MC.font, load, left, rowY, switch (encumbrance) {
+            case LIGHT -> 0xFF6EA86A;
+            case MODERATE -> TEXT;
+            case HEAVY -> 0xFFD7A84C;
+            case OVERBURDENED -> 0xFFE07A70;
+        }, false);
+        if (battle != null && RTSCommandFacade.commandCursor()
+                && new Bounds(left, rowY, panel.x2() - 8, rowY + 9).contains(mouseX, mouseY)) {
+            tooltip = new String[]{"Encumbrance: " + encumbrance.label(), encumbrance.effect(),
+                    "Carried " + oneDecimal(battle.carriedWeight()) + " of " + oneDecimal(battle.carryCapacity())
+                            + " per man (armour, weapons and inventory)."};
+        }
+        rowY += 10;
+        String food = battle == null ? "Food per man —" : "Food per man: " + oneDecimal(battle.foodPerMan());
+        CommanderUiRegistry.record(CommanderUiElementIds.STAT_FOOD_SUPPLY, hovered.groupId(),
+                left, rowY, panel.width() - 16, 9, battle == null ? Float.NaN : battle.foodPerMan());
+        graphics.drawString(MC.font, food, left, rowY, MUTED, false);
+        rowY += 10;
+
+        if (battle != null && battle.officer() != null) {
+            GroupBattleSnapshot.OfficerView officer = battle.officer();
+            CommanderUiRegistry.record(CommanderUiElementIds.HOVER_OFFICER, hovered.groupId(),
+                    left, rowY, panel.width() - 16, officerLines * 10, Float.NaN);
+            drawTrimmed(graphics, "Officer: " + officer.name(), left, rowY, panel.width() - 16, TEXT);
+            rowY += 10;
+            if (officer.foot() >= 0.0F) {
+                drawTrimmed(graphics, "Foot " + Math.round(officer.foot()) + "  Horse " + Math.round(officer.mounted())
+                        + "  Missile " + Math.round(officer.missile()) + "  Lead " + Math.round(officer.leadership()),
+                        left, rowY, panel.width() - 16, MUTED);
+            } else {
+                drawTrimmed(graphics, GroupBattleSnapshot.OfficerView.describe(officer.trainingStatus()),
+                        left, rowY, panel.width() - 16, MUTED);
+            }
+            if (RTSCommandFacade.commandCursor() && new Bounds(left, rowY - 10, panel.x2() - 8, rowY + 10).contains(mouseX, mouseY)) {
+                tooltip = new String[]{"Regiment officer", "Expertise sets how fast and how far this regiment trains.",
+                        "Training: " + GroupBattleSnapshot.OfficerView.describe(officer.trainingStatus()),
+                        "Men keep their training if the officer leaves or falls."};
+            }
+            rowY += 10;
+            if (officer.dynastyName() != null) {
+                drawTrimmed(graphics, "Of " + officer.dynastyName(), left, rowY, panel.width() - 16, MUTED);
+                rowY += 10;
+            }
+        }
+        if (!reasons.isEmpty()) {
+            CommanderUiRegistry.record(CommanderUiElementIds.HOVER_REASONS, hovered.groupId(),
+                    left, rowY, panel.width() - 16, reasons.size() * 10, Float.NaN);
+            for (String reason : reasons) {
+                drawTrimmed(graphics, reason, left, rowY, panel.width() - 16, 0xFFE0B070);
+                rowY += 10;
+            }
+        }
+        if (tooltip != null) renderLinesTooltip(graphics, tooltip);
     }
 
-    private static void renderHoveredStatRow(
-            GuiGraphics graphics,
-            UUID groupId,
-            TroopStatistic statistic,
-            float value,
-            int x,
-            int y
-    ) {
-        float maximum = (float) statistic.maximum();
-        float clamped = (float) statistic.clamp(value);
+    private static String[] conditionRow(GuiGraphics graphics, String id, UUID groupId, int x, int y, String label,
+                                         float value, float maximum, String number, int color, String[] tooltip,
+                                         int mouseX, int mouseY) {
+        float clamped = Math.max(0.0F, Math.min(maximum, Float.isFinite(value) ? value : 0.0F));
         int fill = Math.round((HOVER_STAT_BAR_WIDTH - 2) * clamped / maximum);
         graphics.fill(x, y, x + HOVER_STAT_BAR_WIDTH, y + HOVER_STAT_BAR_HEIGHT, 0xFF292824);
-        graphics.fill(x + 1, y + 1, x + 1 + fill, y + HOVER_STAT_BAR_HEIGHT - 1,
-                hoveredStatColor(statistic, clamped));
-        drawBorder(graphics, new Bounds(x, y, x + HOVER_STAT_BAR_WIDTH, y + HOVER_STAT_BAR_HEIGHT),
-                0xFF786D49);
-
-        String number = Integer.toString(Math.round(clamped));
-        int numberX = x + (HOVER_STAT_BAR_WIDTH - MC.font.width(number)) / 2;
-        graphics.drawString(MC.font, number, numberX, y + 1, 0xFFFFFFFF, true);
-        graphics.drawString(MC.font, hoveredStatLabel(statistic),
-                x + HOVER_STAT_BAR_WIDTH + 7, y + 1, TEXT, false);
-        CommanderUiRegistry.record(statistic.id(), groupId, x, y,
-                HOVER_STATS_WIDTH - 16, HOVER_STAT_BAR_HEIGHT, clamped);
+        graphics.fill(x + 1, y + 1, x + 1 + fill, y + HOVER_STAT_BAR_HEIGHT - 1, color);
+        drawBorder(graphics, new Bounds(x, y, x + HOVER_STAT_BAR_WIDTH, y + HOVER_STAT_BAR_HEIGHT), 0xFF786D49);
+        graphics.drawString(MC.font, number, x + (HOVER_STAT_BAR_WIDTH - MC.font.width(number)) / 2, y + 1, 0xFFFFFFFF, true);
+        graphics.drawString(MC.font, label, x + HOVER_STAT_BAR_WIDTH + 7, y + 1, TEXT, false);
+        CommanderUiRegistry.record(id, groupId, x, y, HOVER_STATS_WIDTH - 16, HOVER_STAT_BAR_HEIGHT, clamped);
+        boolean over = RTSCommandFacade.commandCursor()
+                && new Bounds(x, y, x + HOVER_STATS_WIDTH - 16, y + HOVER_STAT_BAR_HEIGHT).contains(mouseX, mouseY);
+        return over ? tooltip : null;
     }
 
-    private static float hoveredStatValue(RTSCommandFacade.UnitCardView view, TroopStatistic statistic) {
-        ee.lastpagans.recruitsrtscamera.battle.GroupBattleSnapshot battle = ClientBattleState.get(view.groupId());
-        if (battle != null) return (float) battle.statistics().value(statistic);
-        float level = view.averageLevel() < 0.0F ? 2.0F : view.averageLevel();
-        // Before the first authoritative server snapshot arrives, retain a useful short-lived
-        // fallback derived from the client card instead of flashing ten empty bars.
-        return switch (statistic) {
-            case DAMAGE -> 4.2F + level * 0.4F;
-            case MELEE_SKILL -> switch (view.unitType()) {
-                case CAVALRY, SHIELDMAN, SWORD, SPEAR -> 58.0F + level * 2.0F;
-                default -> 38.0F + level * 2.0F;
-            };
-            case MELEE_DEFENCE -> switch (view.unitType()) {
-                case SHIELDMAN -> 72.0F;
-                case SPEAR, SWORD, CAVALRY -> 56.0F;
-                default -> 34.0F;
-            };
-            case CHARGE_BONUS -> switch (view.unitType()) {
-                case CAVALRY -> 78.0F;
-                case NOMAD -> 65.0F;
-                case SPEAR -> 45.0F;
-                default -> 30.0F;
-            };
-            case SPEED -> switch (view.unitType()) {
-                case NOMAD -> 86.0F;
-                case CAVALRY -> 80.0F;
-                case ARTILLERY -> 25.0F;
-                case SHIP -> 50.0F;
-                default -> 48.0F;
-            };
-            case MORALE -> view.averageMorale() < 0.0F ? 50.0F : view.averageMorale();
-            case FATIGUE -> view.averageFatigue() < 0.0F ? 0.0F : view.averageFatigue();
-            case ACCURACY -> switch (view.unitType()) {
-                case BOW, CROSSBOW, NOMAD -> 68.0F + level * 2.0F;
-                default -> 25.0F;
-            };
-            case AMMUNITION -> view.rangedCapable() ? 32.0F : 0.0F;
-            case RATE_OF_FIRE -> switch (view.unitType()) {
-                case BOW, NOMAD -> 68.0F;
-                case CROSSBOW -> 44.0F;
-                default -> 20.0F;
-            };
+    private static void renderCapabilityRow(GuiGraphics graphics, UUID groupId, Capability capability,
+                                            CapabilityValue value, int x, int y) {
+        graphics.fill(x, y, x + HOVER_STAT_BAR_WIDTH, y + HOVER_STAT_BAR_HEIGHT, 0xFF292824);
+        String number;
+        float shown = Float.NaN;
+        if (value != null && value.available()) {
+            shown = (float) capability.clamp(value.value());
+            float maximum = (float) capability.maximum();
+            int fill = Math.round((HOVER_STAT_BAR_WIDTH - 2) * Math.min(shown, maximum) / maximum);
+            graphics.fill(x + 1, y + 1, x + 1 + fill, y + HOVER_STAT_BAR_HEIGHT - 1, 0xFFB8943D);
+            number = Integer.toString(Math.round(shown));
+        } else {
+            number = "n/a";
+        }
+        drawBorder(graphics, new Bounds(x, y, x + HOVER_STAT_BAR_WIDTH, y + HOVER_STAT_BAR_HEIGHT), 0xFF786D49);
+        graphics.drawString(MC.font, number, x + (HOVER_STAT_BAR_WIDTH - MC.font.width(number)) / 2, y + 1,
+                value != null && value.available() ? 0xFFFFFFFF : MUTED, true);
+        graphics.drawString(MC.font, capability.displayName(), x + HOVER_STAT_BAR_WIDTH + 7, y + 1,
+                value != null && value.available() ? TEXT : MUTED, false);
+        CommanderUiRegistry.record(capability.uiId(), groupId, x, y, HOVER_STATS_WIDTH - 16, HOVER_STAT_BAR_HEIGHT, shown);
+    }
+
+    private static String[] capabilityTooltip(Capability capability, CapabilityValue value) {
+        if (value == null || !value.available()) {
+            return new String[]{capability.displayName(), capability.description(),
+                    "Not available: no man in this regiment can use it."};
+        }
+        return new String[]{capability.displayName() + ": " + Math.round(value.value()), capability.description(),
+                "Base " + signed(value.base()) + "   Training " + signed(value.training()),
+                "Equipment " + signed(value.equipment()) + "   Condition " + signed(value.condition())};
+    }
+
+    private static String signed(double value) {
+        long rounded = Math.round(value);
+        return rounded > 0 ? "+" + rounded : Long.toString(rounded);
+    }
+
+    private static List<String> reasonLines(GroupBattleSnapshot battle) {
+        List<String> lines = new ArrayList<>();
+        int r = battle.reasons();
+        if ((r & GroupBattleSnapshot.REASON_ROUTED) != 0) lines.add("Routing: will not obey until rallied");
+        if ((r & GroupBattleSnapshot.REASON_WITHDRAWING) != 0) lines.add("Withdrawing: will rally, then hold");
+        if ((r & GroupBattleSnapshot.REASON_RALLYING) != 0) lines.add("Rallying: re-forming the line");
+        if ((r & GroupBattleSnapshot.REASON_WAVERING) != 0) lines.add("Wavering: morale is low");
+        if ((r & GroupBattleSnapshot.REASON_CHARGING) != 0) lines.add("Charging");
+        if ((r & GroupBattleSnapshot.REASON_CHARGE_FAILED) != 0) lines.add("Charge stalled against a braced front");
+        if ((r & GroupBattleSnapshot.REASON_SHOCKED) != 0) lines.add("Shaken by a recent shock");
+        if ((r & GroupBattleSnapshot.REASON_DISORGANIZED) != 0) lines.add("Disorganised: ranks have broken up");
+        if ((r & GroupBattleSnapshot.REASON_FRAGMENTED) != 0) lines.add("Men are scattered from the body");
+        if ((r & GroupBattleSnapshot.REASON_EXHAUSTED) != 0) lines.add("Exhausted: rest to recover");
+        if ((r & GroupBattleSnapshot.REASON_OUT_OF_AMMUNITION) != 0) lines.add("Out of ammunition");
+        return lines.size() > 4 ? lines.subList(0, 4) : lines;
+    }
+
+    private static String moraleStateName(int state) {
+        return switch (state) {
+            case 1 -> "Wavering";
+            case 2 -> "Routing";
+            case 3 -> "Rallying";
+            default -> "Steady";
         };
     }
 
-    private static String hoveredStatLabel(TroopStatistic statistic) {
-        return statistic.displayName();
-    }
-
-    private static void renderTroopStatisticTooltip(GuiGraphics graphics, TroopStatistic statistic) {
-        int maximumWidth = 220;
-        List<net.minecraft.util.FormattedCharSequence> description = MC.font.split(
-                net.minecraft.network.chat.Component.literal(statistic.description()), maximumWidth);
-        int width = MC.font.width(statistic.displayName());
-        for (net.minecraft.util.FormattedCharSequence line : description) width = Math.max(width, MC.font.width(line));
+    private static void renderLinesTooltip(GuiGraphics graphics, String[] lines) {
+        int maximumWidth = 230;
+        List<net.minecraft.util.FormattedCharSequence> body = new ArrayList<>();
+        for (int i = 1; i < lines.length; i++) {
+            body.addAll(MC.font.split(net.minecraft.network.chat.Component.literal(lines[i]), maximumWidth));
+        }
+        int width = MC.font.width(lines[0]);
+        for (net.minecraft.util.FormattedCharSequence line : body) width = Math.max(width, MC.font.width(line));
         width += 10;
-        int height = 16 + description.size() * 10;
-        int x = Math.max(4, Math.min(guiMouseX() + 8, virtualGuiWidth() - width - 4));
-        int y = Math.max(4, Math.min(guiMouseY() - height - 8, virtualGuiHeight() - height - 4));
+        int height = 16 + body.size() * 10;
+        int x = Math.max(4, Math.min(guiMouseX() - width - 8, virtualGuiWidth() - width - 4));
+        int y = Math.max(4, Math.min(guiMouseY() - height / 2, virtualGuiHeight() - height - 4));
         graphics.fill(x, y, x + width, y + height, 0xF011110F);
         drawBorder(graphics, new Bounds(x, y, x + width, y + height), 0xFF8F825C);
-        graphics.drawString(MC.font, statistic.displayName(), x + 5, y + 4, GOLD, false);
+        graphics.drawString(MC.font, lines[0], x + 5, y + 4, GOLD, false);
         int lineY = y + 14;
-        for (net.minecraft.util.FormattedCharSequence line : description) {
+        for (net.minecraft.util.FormattedCharSequence line : body) {
             graphics.drawString(MC.font, line, x + 5, lineY, TEXT, false);
             lineY += 10;
         }
-    }
-
-    private static int hoveredStatColor(TroopStatistic statistic, float value) {
-        if (statistic == TroopStatistic.FATIGUE) {
-            return value >= 75.0F ? 0xFFD35B42 : value >= 45.0F ? 0xFFD7A84C : 0xFF6EA86A;
-        }
-        if (statistic == TroopStatistic.MORALE) {
-            return value < 25.0F ? 0xFFD35B42 : value < 50.0F ? 0xFFD7A84C : 0xFF6EA86A;
-        }
-        return 0xFFB8943D;
     }
 
     private static void renderSelectionBundleFrames(GuiGraphics graphics, List<CardHitbox> hitboxes) {
