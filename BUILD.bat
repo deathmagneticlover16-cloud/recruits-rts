@@ -14,4 +14,4 @@ if errorlevel 1 exit /b %errorlevel%
 
 echo.
 echo Built JAR:
-echo   build\libs\recruits-rts-camera-0.25.0-server.2.jar
+echo   build\libs\recruits-rts-camera-0.26.0-server.1.jar

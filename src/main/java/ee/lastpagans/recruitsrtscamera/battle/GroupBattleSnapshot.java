@@ -42,6 +42,7 @@ public record GroupBattleSnapshot(
         float pooledLoadRatio,
         Encumbrance encumbrance,
         float foodPerMan,
+        float experience,
         int order,
         int chargePhase,
         int reasons,
@@ -69,32 +70,18 @@ public record GroupBattleSnapshot(
         carriedWeight = Math.max(0.0F, carriedWeight);
         carryCapacity = Math.max(0.0F, carryCapacity);
         foodPerMan = Math.max(0.0F, foodPerMan);
+        experience = Float.isFinite(experience) && experience >= 0.0F ? Math.min(100.0F, experience) : -1.0F;
         cohesion = Math.max(0.0F, Math.min(1.0F, cohesion));
         encumbrance = encumbrance == null ? Encumbrance.LIGHT : encumbrance;
     }
 
     /** Assigned officer as the owner may see it. Dynasty fields come only from a verified provider. */
-    public record OfficerView(String name, float foot, float mounted, float missile, float leadership,
-                              int trainingStatus, String dynastyName) {
-        public static final int TRAINING_ACTIVE = 0;
-        public static final int TRAINING_NOT_LOADED = 1;
-        public static final int TRAINING_IN_COMBAT = 2;
-        public static final int TRAINING_ROUTING = 3;
-        public static final int TRAINING_EXHAUSTED = 4;
-        public static final int TRAINING_DISABLED = 5;
-        public static final int TRAINING_AT_CEILING = 6;
-
-        public static String describe(int status) {
-            return switch (status) {
-                case TRAINING_ACTIVE -> "Training";
-                case TRAINING_NOT_LOADED -> "Officer not nearby: no training";
-                case TRAINING_IN_COMBAT -> "In combat: no training";
-                case TRAINING_ROUTING -> "Routing: no training";
-                case TRAINING_EXHAUSTED -> "Too exhausted to drill";
-                case TRAINING_DISABLED -> "Training disabled on this server";
-                case TRAINING_AT_CEILING -> "At this officer's ceiling";
-                default -> "Unknown";
-            };
-        }
+    /**
+     * The verified assigned officer, owner-only. {@code name} is the last verified display name
+     * (null if it has never been sampled); {@code loaded} is false while the officer's entity is
+     * not loaded. Expertise, training status and origin are no longer part of the inspector
+     * snapshot.
+     */
+    public record OfficerView(java.util.UUID officerId, String name, boolean loaded) {
     }
 }

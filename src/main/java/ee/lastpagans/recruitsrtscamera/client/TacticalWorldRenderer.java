@@ -63,6 +63,8 @@ public final class TacticalWorldRenderer {
         // Selection rings share this single battlefield-render entry point as well.
         GroundSelectionMarkerRenderer.render(event);
         AuraRadiusRenderer.render(event);
+        // Individual regiment inspection labels (the outlines are vanilla's own outline pass).
+        InspectionLabelRenderer.render(event);
 
         Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();

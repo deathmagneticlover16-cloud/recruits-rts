@@ -50,7 +50,18 @@ public final class OfficerService {
     private static final double EXHAUSTION_LIMIT = 70.0D;
 
     /** Latest status per regiment for the snapshot (reconstructable runtime cache). */
+    /** Server-side training status per regiment (kept for a future officer interface; not synced). */
     private static final Map<UUID, Integer> STATUS = new ConcurrentHashMap<>();
+    public static final int TRAINING_ACTIVE = 0;
+    public static final int TRAINING_NOT_LOADED = 1;
+    public static final int TRAINING_IN_COMBAT = 2;
+    public static final int TRAINING_ROUTING = 3;
+    public static final int TRAINING_EXHAUSTED = 4;
+    public static final int TRAINING_DISABLED = 5;
+    public static final int TRAINING_AT_CEILING = 6;
+
+    /** Training status of a regiment, server side. */
+    public static int trainingStatus(UUID groupId) { return STATUS.getOrDefault(groupId, TRAINING_NOT_LOADED); }
     /** Latest provider answer per officer (cache only: never authoritative dynasty state). */
     private static final Map<UUID, OfficerOriginResult> ORIGINS = new ConcurrentHashMap<>();
 
@@ -132,11 +143,11 @@ public final class OfficerService {
         UUID assigned = RTSOfficerSavedData.get(regiment.level()).officer(regiment.groupId());
         int status;
         if (assigned == null) { STATUS.remove(regiment.groupId()); return; }
-        if (!RTSServerConfig.TRAINING_ENABLED.get()) status = GroupBattleSnapshot.OfficerView.TRAINING_DISABLED;
-        else if (officer == null) status = GroupBattleSnapshot.OfficerView.TRAINING_NOT_LOADED;
-        else if (regiment.routing()) status = GroupBattleSnapshot.OfficerView.TRAINING_ROUTING;
-        else if (regiment.inCombat()) status = GroupBattleSnapshot.OfficerView.TRAINING_IN_COMBAT;
-        else if (regiment.exhaustion() > EXHAUSTION_LIMIT) status = GroupBattleSnapshot.OfficerView.TRAINING_EXHAUSTED;
+        if (!RTSServerConfig.TRAINING_ENABLED.get()) status = TRAINING_DISABLED;
+        else if (officer == null) status = TRAINING_NOT_LOADED;
+        else if (regiment.routing()) status = TRAINING_ROUTING;
+        else if (regiment.inCombat()) status = TRAINING_IN_COMBAT;
+        else if (regiment.exhaustion() > EXHAUSTION_LIMIT) status = TRAINING_EXHAUSTED;
         else status = drill(regiment, officer);
         STATUS.put(regiment.groupId(), status);
     }
@@ -182,7 +193,7 @@ public final class OfficerService {
                 soldiers, 0.5D, minutes) * expertiseScale * OfficerRecord.potential(origin, MilitaryDomain.LEADERSHIP), minutes);
         queueSummary(regiment.level(), officer, record);
         write(officer, record);
-        return improving ? GroupBattleSnapshot.OfficerView.TRAINING_ACTIVE : GroupBattleSnapshot.OfficerView.TRAINING_AT_CEILING;
+        return improving ? TRAINING_ACTIVE : TRAINING_AT_CEILING;
     }
 
     /** Battle participation award, once per combat session, only for a surviving officer. */
@@ -226,21 +237,19 @@ public final class OfficerService {
         return commander.getName().getString() + " now trains this regiment.";
     }
 
+    /**
+     * Owner-only identity of a regiment's assigned officer, from the RTS assignment authority.
+     * Null only when no officer is assigned. An assigned officer that is not loaded is still
+     * reported (loaded=false) with its last verified name, or a null name if never sampled.
+     * The officer's expertise and origin stay on the server.
+     */
     public static GroupBattleSnapshot.OfficerView view(ServerLevel level, UUID groupId, UUID ownerId) {
-        UUID officerId = RTSOfficerSavedData.get(level).officer(groupId);
+        RTSOfficerSavedData data = RTSOfficerSavedData.get(level);
+        UUID officerId = data.officer(groupId);
         if (officerId == null) return null;
         CommanderEntity officer = officer(level, groupId, ownerId);
-        int status = STATUS.getOrDefault(groupId, officer == null
-                ? GroupBattleSnapshot.OfficerView.TRAINING_NOT_LOADED : GroupBattleSnapshot.OfficerView.TRAINING_ACTIVE);
-        if (officer == null) return new GroupBattleSnapshot.OfficerView("(not nearby)", -1, -1, -1, -1, status, null);
-        TrainingMath.Expertise e = read(officer).expertise();
-        String dynasty = null;
-        if (ORIGINS.get(officerId) instanceof OfficerOriginResult.Valid valid) {
-            dynasty = valid.profile().displayName() != null ? valid.profile().displayName() : valid.profile().dynastyId();
-        }
-        return new GroupBattleSnapshot.OfficerView(officer.getName().getString(),
-                (float) e.get(MilitaryDomain.FOOT), (float) e.get(MilitaryDomain.MOUNTED),
-                (float) e.get(MilitaryDomain.MISSILE), (float) e.get(MilitaryDomain.LEADERSHIP), status, dynasty);
+        if (officer != null) data.rememberName(officerId, officer.getName().getString());
+        return new GroupBattleSnapshot.OfficerView(officerId, data.officerName(officerId), officer != null);
     }
 
     // --- persistence of personal expertise on the Commander Recruit ---

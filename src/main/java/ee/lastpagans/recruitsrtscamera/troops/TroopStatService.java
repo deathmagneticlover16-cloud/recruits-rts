@@ -131,7 +131,7 @@ public final class TroopStatService {
         double[] training = SoldierTrainingStore.read(recruit);
         Map<Capability, CapabilityValue> capabilities = capabilities(recruit, carrier, fatigue, training);
         SoldierStats result = new SoldierStats(capabilities, training, role(recruit), load.weight, load.capacity, ratio,
-                fatigueGain, fatigueRecovery, load.ammunition, load.food, fatigue);
+                fatigueGain, fatigueRecovery, load.ammunition, load.food, fatigue, load.foodWeight, load.loaded);
         LiveState state = LIVE.computeIfAbsent(recruit.getUUID(), ignored -> new LiveState());
         state.stats = result;
         state.sampleTick = recruit.level().getGameTime();
@@ -157,7 +157,8 @@ public final class TroopStatService {
         double[] training = old.training() == null ? SoldierTrainingStore.read(recruit) : old.training();
         SoldierStats updated = new SoldierStats(capabilities(recruit, carrier, fatigue, training), training,
                 role(recruit), old.carriedWeight(), old.capacity(), old.loadRatio(),
-                old.fatigueGainMultiplier(), old.fatigueRecoveryMultiplier(), old.ammunition(), old.food(), fatigue);
+                old.fatigueGainMultiplier(), old.fatigueRecoveryMultiplier(), old.ammunition(), old.food(), fatigue,
+                old.foodWeight(), old.loaded());
         LiveState state = LIVE.computeIfAbsent(recruit.getUUID(), ignored -> new LiveState());
         state.stats = updated;
         state.sampleTick = recruit.level().getGameTime();
@@ -172,7 +173,20 @@ public final class TroopStatService {
         LivingEntity carrier = recruit.getVehicle() instanceof LivingEntity living ? living : recruit;
         state.stats = new SoldierStats(capabilities(recruit, carrier, old.exhaustion(), training), training,
                 old.role(), old.carriedWeight(), old.capacity(), old.loadRatio(), old.fatigueGainMultiplier(),
-                old.fatigueRecoveryMultiplier(), old.ammunition(), old.food(), old.exhaustion());
+                old.fatigueRecoveryMultiplier(), old.ammunition(), old.food(), old.exhaustion(),
+                old.foodWeight(), old.loaded());
+    }
+
+    /**
+     * The last authoritative sample, or null when none exists or it is older than
+     * {@code maxAgeTicks}. Never samples, never touches the entity's inventory or NBT: the
+     * read-only inspection overlay uses this.
+     */
+    public static SoldierStats cached(AbstractRecruitEntity recruit, long maxAgeTicks) {
+        if (recruit == null) return null;
+        LiveState state = LIVE.get(recruit.getUUID());
+        if (state == null || state.stats == SoldierStats.EMPTY) return null;
+        return state.sampleTick >= recruit.level().getGameTime() - Math.max(0L, maxAgeTicks) ? state.stats : null;
     }
 
     public static double capability(AbstractRecruitEntity recruit, Capability capability) {
@@ -228,21 +242,67 @@ public final class TroopStatService {
         return path.contains("lance") || path.contains("spear") || path.contains("pike") || path.contains("halberd");
     }
 
+    /**
+     * One pass over the inventory: total weight (stackWeight), carried food items and the weight
+     * those food stacks contribute (the same stackWeight values, so food mass is never computed
+     * twice under another formula), and ammunition compatible with the ranged weapons the
+     * recruit actually carries. Arrows in a musketeer's pack are not cartridges.
+     */
     private static Load calculateLoad(AbstractRecruitEntity recruit) {
         Container inventory = recruit.getInventory();
-        if (inventory == null) return new Load(0.0D, capacity(recruit), 0, 0);
+        if (inventory == null) return new Load(0.0D, capacity(recruit), 0, 0, 0.0D, false);
         double total = 0.0D;
-        int ammunition = 0;
+        double foodWeight = 0.0D;
         int food = 0;
+        int broadAmmunition = 0, bowAmmunition = 0, crossbowAmmunition = 0, cartridges = 0, throwables = 0, tridents = 0;
+        boolean bow = false, crossbow = false, musket = false, throwing = false, trident = false;
         for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
             ItemStack stack = inventory.getItem(slot);
             if (stack == null || stack.isEmpty()) continue;
             double weight = stackWeight(recruit, stack);
             total += weight;
-            if (isAmmunition(stack)) ammunition += stack.getCount();
-            if (stack.getItem().getFoodProperties() != null) food += stack.getCount();
+            int count = stack.getCount();
+            if (stack.getItem().getFoodProperties() != null) {
+                food += count;
+                foodWeight += weight;
+            }
+            if (isAmmunition(stack)) broadAmmunition += count;
+            if (BOW_AMMUNITION.test(stack)) bowAmmunition += count;
+            if (CROSSBOW_AMMUNITION.test(stack) || isNamedBolt(stack)) crossbowAmmunition += count;
+            if (TroopEquipmentCompat.isMusketCartridge(stack)) cartridges += count;
+            if (ThrowableWeaponManager.isSupportedThrowable(stack)) { throwables += count; throwing = true; }
+            Item item = stack.getItem();
+            if (TroopEquipmentCompat.isMusketGun(stack)) musket = true;
+            else if (item instanceof CrossbowItem) crossbow = true;
+            else if (item instanceof ProjectileWeaponItem) bow = true;
+            if (item instanceof TridentItem) { tridents += count; trident = true; }
         }
-        return new Load(total, capacity(recruit), ammunition, food);
+        for (ItemStack held : new ItemStack[]{recruit.getMainHandItem(), recruit.getOffhandItem()}) {
+            if (held == null || held.isEmpty()) continue;
+            if (TroopEquipmentCompat.isMusketGun(held)) musket = true;
+            else if (held.getItem() instanceof CrossbowItem) crossbow = true;
+            else if (held.getItem() instanceof ProjectileWeaponItem) bow = true;
+        }
+        int compatible = 0;
+        if (musket) compatible += cartridges;
+        if (crossbow) compatible += crossbowAmmunition;
+        else if (bow) compatible += bowAmmunition;
+        if (throwing) compatible += throwables;
+        if (trident) compatible += tridents;
+        if (!musket && !crossbow && !bow && !throwing && !trident) {
+            // Ranged recruit classes whose weapon is supplied by an optional mod we cannot
+            // identify keep the earlier recognised-ammunition count rather than reading zero.
+            compatible = broadAmmunition;
+        }
+        boolean loaded = CrossbowItem.isCharged(recruit.getMainHandItem()) || CrossbowItem.isCharged(recruit.getOffhandItem());
+        return new Load(total, capacity(recruit), compatible, food, foodWeight, loaded);
+    }
+
+    private static final java.util.function.Predicate<ItemStack> BOW_AMMUNITION = ProjectileWeaponItem.ARROW_ONLY;
+    private static final java.util.function.Predicate<ItemStack> CROSSBOW_AMMUNITION = ProjectileWeaponItem.ARROW_OR_FIREWORK;
+
+    private static boolean isNamedBolt(ItemStack stack) {
+        return BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().contains("bolt");
     }
 
     private static double capacity(AbstractRecruitEntity recruit) {
@@ -385,10 +445,18 @@ public final class TroopStatService {
             double fatigueRecoveryMultiplier,
             int ammunition,
             int food,
-            double exhaustion
+            double exhaustion,
+            double foodWeight,
+            boolean loaded
     ) {
         public static final SoldierStats EMPTY = new SoldierStats(
-                Map.of(), null, TrainingMath.Role.FOOT, 0.0D, 1.0D, 0.0D, 1.0D, 1.0D, 0, 0, 0.0D);
+                Map.of(), null, TrainingMath.Role.FOOT, 0.0D, 1.0D, 0.0D, 1.0D, 1.0D, 0, 0, 0.0D, 0.0D, false);
+
+        /** True when the recruit carries a usable ranged weapon (Missile Skill is available). */
+        public boolean canShoot() {
+            CapabilityValue value = capabilities.get(Capability.MISSILE_SKILL);
+            return value != null && value.available();
+        }
 
         public double value(Capability capability) {
             CapabilityValue value = capabilities.get(capability);
@@ -396,7 +464,7 @@ public final class TroopStatService {
         }
     }
 
-    private record Load(double weight, double capacity, int ammunition, int food) { }
+    private record Load(double weight, double capacity, int ammunition, int food, double foodWeight, boolean loaded) { }
 
     private static final class LiveState {
         LivingEntity carrier;

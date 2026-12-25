@@ -1,3 +1,15 @@
+Recruits: RTS Camera 0.26.0-server.1
+Update 1: individual regiment inspection
+
+- Hovering Food per man, Experience, Encumbrance, Ammunition, Exhaustion, Morale, Protection, Cohesion or Officer in the regiment inspector outlines every applicable loaded soldier of exactly that regiment in green, yellow or red (gold for the officer) and shows a small icon and value above each head. Moving off the row clears it in the same frame. No click, key or toggle.
+- The outline is Minecraft's own entity-outline pass (the spectral-arrow silhouette). RTSOutlineRegistry is now the single outline owner for both selection and inspection (inspection first, then yellow selection, then vanilla). Inspection works in every selection-highlight mode. The legacy local glowing-flag mutation was removed. RTS never forces a negative glow result, never changes teams and never applies the Glowing effect.
+- Per-soldier values come from the authoritative caches: load sampler, training, exhaustion store, native morale, capability pipeline and cohesion sampler. The load sampler now also records food weight from the same stack-weight pass, and counts only ammunition compatible with the carried weapons (the regiment ammunition row uses the same count). The cohesion sampler keeps each member's slot deviation and isolation from its existing pass.
+- Food: red below the minimum supply (new display-only setting regiments.inspectionMinimumFood, default 8); yellow when food beyond that ration materially adds to the burden (crosses an encumbrance category or adds at least 2 points of movement penalty); otherwise green. Armour burden is never blamed on food.
+- New Experience row: the average acquired, role-relevant proficiency index (0-100), which is neither native XP nor a combat modifier.
+- The officer section is now one line, "Officer: <name>" or "Officer: None". Expertise, training status, dynasty and the CV tooltip were removed from the panel. The group report carries the assigned officer's UUID, last verified name (persisted with the assignment) and loaded state. Officer mechanics and the Settlements data are unchanged.
+- New owner-only inspection exchange: InspectionRequestPacket (PLAY_TO_SERVER) and InspectionReportPacket (PLAY_TO_CLIENT, chunked at 256 entries up to 8192 men). One subscription per player, server push about 3.3 times a second, client refresh every second, 3-second timeout and 12 requests a second. Ownership and RTS mode are checked on every push. Stale generations are rejected on the client.
+- Network protocol is rts-camera-169. See docs/REGIMENT_INSPECTION.md.
+
 Recruits: RTS Camera 0.25.0-server.2
 Server-thread dispatch fix
 

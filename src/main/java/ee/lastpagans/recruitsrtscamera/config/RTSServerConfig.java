@@ -25,6 +25,7 @@ public final class RTSServerConfig {
     public static final ForgeConfigSpec.DoubleValue FOOT_CHARGE_DAMAGE;
     public static final ForgeConfigSpec.DoubleValue FOOT_CHARGE_SHOCK;
     public static final ForgeConfigSpec.DoubleValue ROUT_CONTAGION_SCALE;
+    public static final ForgeConfigSpec.IntValue INSPECTION_MINIMUM_FOOD;
     public static final ForgeConfigSpec.BooleanValue NATIVE_FORMATION_RUNTIME;
     public static final ForgeConfigSpec.BooleanValue RUNTIME_BRAIN;
     public static final ForgeConfigSpec.BooleanValue GOAL_SUPPRESSION;
@@ -122,6 +123,8 @@ public final class RTSServerConfig {
                 .defineInRange("footChargeMoraleShock", 8.0D, 0.0D, 60.0D);
         ROUT_CONTAGION_SCALE = BUILDER.comment("Multiplier on the morale shock nearby friendly regiments feel when an ally routs. Local only (40 blocks); 0 disables.")
                 .defineInRange("routContagionScale", 1.0D, 0.0D, 3.0D);
+        INSPECTION_MINIMUM_FOOD = BUILDER.comment("Display only: carried food items below which the individual inspection overlay marks a recruit's food supply red. Changes no food capacity, consumption or encumbrance.")
+                .defineInRange("inspectionMinimumFood", 8, 1, 64);
         BUILDER.pop();
 
         BUILDER.push("tacticalRuntime");

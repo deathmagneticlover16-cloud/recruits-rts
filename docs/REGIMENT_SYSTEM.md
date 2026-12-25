@@ -19,7 +19,8 @@ named here) or exposed in the server config.
 | Movement and target authority | Existing executors (formation runtime, attack manager, cavalry controller) | Unchanged in this overhaul |
 | Charge session | `battle/ChargeManager` using `regiment/ChargeSession` and `regiment/ChargeImpact` | Replaces the `chargeUntil` timer and both old charge damage paths |
 | Encumbrance | `troops/TroopStatService` with `regiment/Encumbrance` | The label thresholds are the movement thresholds |
-| UI snapshot | `battle/GroupBattleSnapshot`, built by `BattleMechanicsManager.snapshot`, sent only to the owner | Protocol `rts-camera-168` |
+| UI snapshot | `battle/GroupBattleSnapshot`, built by `BattleMechanicsManager.snapshot`, sent only to the owner | Protocol `rts-camera-169` |
+| Individual inspection | `server/RegimentInspectionService` (data), `client/RegimentInspectionState` (state), `client/RTSOutlineRegistry` (outlines) | Display only; see `REGIMENT_INSPECTION.md` |
 | Officer origin integration | `api/officer/OfficerIntegration` | See `SETTLEMENTS_INTEGRATION.md` |
 
 ### Removed
@@ -219,9 +220,11 @@ A mounted contact without a charge order still has physical momentum, but it cou
 The inspector shows sections in this order:
 1. **Conditions:** Morale, Cohesion, Exhaustion, and Ammunition per shooter when the regiment has ranged weapons.
 2. **Capabilities:** the nine ratings. Hovering shows the averaged base, training, equipment and condition contributions; "n/a" means nobody can use that capability.
-3. **Encumbrance and food:** the Light, Moderate, Heavy or Overburdened label, which uses the same thresholds as the speed penalty (0.65, 1.0, 1.5 load ratio; up to 8, 28 and 48% slower), followed by Food per man.
-4. **Officer:** name, the four expertise values and the training status.
+3. **Encumbrance, food and experience:** the Light, Moderate, Heavy or Overburdened label, which uses the same thresholds as the speed penalty (0.65, 1.0, 1.5 load ratio; up to 8, 28 and 48% slower), then Food per man, then Experience (the average acquired-proficiency index; see `REGIMENT_INSPECTION.md`).
+4. **Officer:** one line, `Officer: <name>` or `Officer: None`. Expertise and training status stay on the server.
 5. **Reasons:** up to four lines, such as wavering, disorganised, charge stalled or out of ammunition.
+
+Hovering Food, Experience, Encumbrance, Ammunition, Exhaustion, Morale, Protection, Cohesion or Officer inspects each soldier individually; see `REGIMENT_INSPECTION.md`.
 
 The snapshot is sent only to the regiment's owner.
 
@@ -248,12 +251,13 @@ New `[regiments]` section:
 - `footChargeImpactDamage`
 - `footChargeMoraleShock`
 - `routContagionScale`
+- `inspectionMinimumFood` (0.26.0, display only)
 
 Removed key: `[formationDoctrine] enabled`. Forge drops it on load and keeps every other value in existing server config files. No config file is reset.
 
 Saved data:
 - Soldier training: entity NBT `RecruitsRTSTraining`, `v = 1`.
 - Officer expertise: NBT `RecruitsRTSOfficer`, `v = 1`.
-- Assignments and outbox: `recruits_rts_camera_officers`, `v = 1`.
+- Assignments and outbox: `recruits_rts_camera_officers`, `v = 1`. Since 0.26.0 each assignment may carry the officer's last verified `name`; older builds ignore it.
 - Routing saved data adds a `voluntary` flag; older saves read it as false.
 - Data stamped with a newer version is preserved and never overwritten.

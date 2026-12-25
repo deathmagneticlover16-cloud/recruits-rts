@@ -33,6 +33,8 @@ import ee.lastpagans.recruitsrtscamera.regiment.CohesionMath;
 import ee.lastpagans.recruitsrtscamera.regiment.Encumbrance;
 import ee.lastpagans.recruitsrtscamera.regiment.MoraleMath;
 import ee.lastpagans.recruitsrtscamera.regiment.MoraleShockService;
+import ee.lastpagans.recruitsrtscamera.regiment.ExhaustionStages;
+import ee.lastpagans.recruitsrtscamera.regiment.InspectionPolicy;
 import ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders;
 import ee.lastpagans.recruitsrtscamera.runtime.RecruitRuntimeBrain;
 import net.minecraft.core.BlockPos;
@@ -336,10 +338,7 @@ public final class BattleMechanicsManager {
     }
 
     private static int fatigueStage(double fatigue) {
-        if (fatigue >= 82.0D) return 3; // exhausted
-        if (fatigue >= 58.0D) return 2; // tired
-        if (fatigue >= 32.0D) return 1; // winded
-        return 0;
+        return ExhaustionStages.stage(fatigue);
     }
 
     /** Charge consequences and similar events: add exhaustion to one soldier (server thread). */
@@ -382,8 +381,13 @@ public final class BattleMechanicsManager {
             CohesionMath.Activity activity = ChargeManager.isCharging(group.groupId) ? CohesionMath.Activity.CHARGING
                     : fighting ? CohesionMath.Activity.ENGAGED
                     : moving ? CohesionMath.Activity.MARCHING : CohesionMath.Activity.HOLDING;
+            CohesionMath.MemberGeometry geometry = new CohesionMath.MemberGeometry();
             CohesionMath.Sample sample = CohesionMath.sample(x, z, slots ? sx : null, slots ? sz : null,
-                    DEFAULT_SPACING, activity);
+                    DEFAULT_SPACING, activity, geometry);
+            UUID[] ids = new UUID[n];
+            for (int i = 0; i < n; i++) ids[i] = group.members.get(i).getUUID();
+            // Retained only for the read-only inspection overlay; nothing reads it for AI.
+            state.members = new MemberCohesion(ids, geometry.deviation, geometry.isolated, geometry.tolerance, slots, now);
             double previous = state.cohesion;
             state.cohesion = CohesionMath.smooth(previous, sample.raw(), seconds, state.discipline);
             boolean shocked = now - SHOCKS.lastShockTick(group.groupId) < 60L;
@@ -486,10 +490,10 @@ public final class BattleMechanicsManager {
             }
 
             float fatigue = group.averageExhaustion();
-            if (fatigue >= 82.0F && !state.exhaustedWarned) {
+            if (fatigue >= ExhaustionStages.EXHAUSTED && !state.exhaustedWarned) {
                 state.exhaustedWarned = true;
                 notifyAdvisor(server.getPlayerList().getPlayer(group.ownerId), AdvisorEvent.UNITS_EXHAUSTED, 20 * 14, now);
-            } else if (fatigue >= 58.0F && !state.tiredWarned) {
+            } else if (fatigue >= ExhaustionStages.TIRED && !state.tiredWarned) {
                 state.tiredWarned = true;
                 notifyAdvisor(server.getPlayerList().getPlayer(group.ownerId), AdvisorEvent.UNITS_TIRED, 20 * 12, now);
             }
@@ -681,9 +685,10 @@ public final class BattleMechanicsManager {
                             rout.rallying ? MoraleMath.State.RALLYING.wire
                                     : rout.voluntary ? MoraleMath.State.STEADY.wire : MoraleMath.State.ROUTED.wire,
                             (float) cohesion(rout.groupId), 0.0F, -1.0F, 0.0F, Map.of(), 0.0F, 0.0F, 0.0F,
-                            Encumbrance.LIGHT, 0.0F,
+                            Encumbrance.LIGHT, 0.0F, -1.0F,
                             (rout.voluntary ? RegimentOrders.Order.WITHDRAW : RegimentOrders.Order.NONE).ordinal(),
-                            ChargeSession.Phase.ENDED.ordinal(), reasons, null));
+                            ChargeSession.Phase.ENDED.ordinal(), reasons,
+                            OfficerService.view(server.overworld(), rout.groupId, rout.ownerId)));
         }
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             RTSCameraNetwork.CHANNEL.send(
@@ -707,7 +712,7 @@ public final class BattleMechanicsManager {
         int reasons = 0;
         if (moraleState == MoraleMath.State.WAVERING.wire) reasons |= GroupBattleSnapshot.REASON_WAVERING;
         if (cohesion < 0.5D) reasons |= GroupBattleSnapshot.REASON_DISORGANIZED;
-        if (exhaustion >= 82.0F) reasons |= GroupBattleSnapshot.REASON_EXHAUSTED;
+        if (exhaustion >= ExhaustionStages.EXHAUSTED) reasons |= GroupBattleSnapshot.REASON_EXHAUSTED;
         if (ChargeManager.isCharging(group.groupId)) reasons |= GroupBattleSnapshot.REASON_CHARGING;
         if (ChargeManager.failedRecently(group.groupId)) reasons |= GroupBattleSnapshot.REASON_CHARGE_FAILED;
         if (group.shooters > 0 && group.shooterAmmo == 0) reasons |= GroupBattleSnapshot.REASON_OUT_OF_AMMUNITION;
@@ -717,7 +722,7 @@ public final class BattleMechanicsManager {
                 combat != null && combat.routedThisBattle, morale, moraleState, (float) cohesion, exhaustion,
                 ammoPerShooter, group.members.isEmpty() ? 0.0F : (float) group.shooters / group.members.size(),
                 group.averageCapabilities(), group.averageWeight(), group.averageCapacity(), (float) pooledRatio,
-                Encumbrance.of(pooledRatio), group.averageFood(),
+                Encumbrance.of(pooledRatio), group.averageFood(), group.averageExperience(),
                 RegimentOrderRegistry.order(group.groupId).ordinal(), ChargeManager.phase(group.groupId).ordinal(),
                 reasons, OfficerService.view(group.level, group.groupId, group.ownerId));
     }
@@ -910,6 +915,41 @@ public final class BattleMechanicsManager {
         double resolve = 35.0D;
         double discipline = 30.0D;
         MoraleMath.State moraleState = MoraleMath.State.STEADY;
+        MemberCohesion members;
+    }
+
+    /**
+     * Per-member result of the latest cohesion sample (server thread). Deviation is NaN for every
+     * member when the regiment was not slot-controlled during that sample.
+     */
+    public record MemberCohesion(UUID[] ids, double[] deviation, boolean[] isolated, double tolerance,
+                                 boolean slotControlled, long tick) {
+        public int indexOf(UUID id) {
+            for (int i = 0; i < ids.length; i++) if (ids[i].equals(id)) return i;
+            return -1;
+        }
+    }
+
+    /** The display-only experience index of one soldier sample; NaN when no training was sampled. */
+    public static double experienceIndex(TroopStatService.SoldierStats statistics) {
+        if (statistics == null || statistics.training() == null) return Double.NaN;
+        boolean[] available = new boolean[Capability.TRAINABLE.length];
+        for (int i = 0; i < available.length; i++) {
+            CapabilityValue value = statistics.capabilities().get(Capability.TRAINABLE[i]);
+            available[i] = value != null && value.available();
+        }
+        return InspectionPolicy.experienceIndex(statistics.training(), statistics.role(), available);
+    }
+
+    /** Latest per-member cohesion geometry for a regiment, or null. Server thread. */
+    public static MemberCohesion memberCohesion(UUID groupId) {
+        RegimentState state = groupId == null ? null : REGIMENTS.get(groupId);
+        return state == null ? null : state.members;
+    }
+
+    /** Current exhaustion of one soldier from the exhaustion owner's own store. Server thread. */
+    public static double exhaustion(AbstractRecruitEntity recruit) {
+        return recruit == null ? Double.NaN : recruit.getPersistentData().getDouble(FATIGUE_KEY);
     }
 
     private static final class GroupRuntime {
@@ -923,6 +963,8 @@ public final class BattleMechanicsManager {
         double totalCapacity;
         double totalFood;
         double totalExhaustion;
+        double totalExperience;
+        int experienceSamples;
         int shooters;
         long shooterAmmo;
 
@@ -951,6 +993,15 @@ public final class BattleMechanicsManager {
             totalCapacity += statistics.capacity();
             totalFood += statistics.food();
             totalExhaustion += statistics.exhaustion();
+            double experience = experienceIndex(statistics);
+            if (Double.isFinite(experience)) {
+                totalExperience += experience;
+                experienceSamples++;
+            }
+        }
+
+        float averageExperience() {
+            return experienceSamples == 0 ? -1.0F : (float) (totalExperience / experienceSamples);
         }
 
         double average(Capability capability) {

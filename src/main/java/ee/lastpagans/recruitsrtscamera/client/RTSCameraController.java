@@ -101,7 +101,6 @@ public final class RTSCameraController {
 
     private static final Set<UUID> SELECTED_GROUPS = new LinkedHashSet<>();
     private static UUID mostRecentSelectedGroup;
-    private static final Map<UUID, GlowState> MODIFIED_GLOW = new HashMap<>();
     private static final Map<UUID, FormationKind> LOCAL_FORMATIONS = new HashMap<>();
     private static final Set<UUID> LOCAL_CUSTOM_GROUPS = new LinkedHashSet<>();
     private static final Set<UUID> LOCAL_RUNNING_GROUPS = new LinkedHashSet<>();
@@ -749,6 +748,7 @@ public final class RTSCameraController {
         ClientManager.updateGroups();
         syncSelectionFromRecruits();
         clearGlow();
+        RegimentInspectionState.clear();
         GroupFlagClientState.clear();
         ClientEnemyVisibilityState.clear();
         active = true;
@@ -829,6 +829,7 @@ public final class RTSCameraController {
         lastTerrainOrderMillis = 0L;
         lastTerrainOrderTarget = null;
         clearGlow();
+        RegimentInspectionState.clear();
 
         MC.mouseHandler.grabMouse();
         if (Freecam.isEnabled()) {
@@ -2385,6 +2386,11 @@ public final class RTSCameraController {
         for (UUID groupId : SELECTED_GROUPS) mostRecentSelectedGroup = groupId;
     }
 
+    /**
+     * Ordinary yellow selection outline. Only the client-side outline registry is updated: the
+     * old local glowing-tag mutation is gone (entity-data sync overwrote it, and it competed with
+     * the render-decision hook).
+     */
     private static void updateGlow() {
         if (MC.level == null || !RTSClientConfig.usesEntityGlow()) {
             clearGlow();
@@ -2393,39 +2399,13 @@ public final class RTSCameraController {
         Set<UUID> seen = new LinkedHashSet<>();
         for (AbstractRecruitEntity recruit : loadedOwnedRecruits()) {
             UUID groupId = recruit.getGroup();
-            if (groupId != null && SELECTED_GROUPS.contains(groupId)) {
-                seen.add(recruit.getUUID());
-                MODIFIED_GLOW.putIfAbsent(
-                        recruit.getUUID(),
-                        new GlowState(recruit, recruit.hasGlowingTag())
-                );
-                recruit.setGlowingTag(true);
-            } else {
-                restoreGlow(recruit);
-            }
+            if (groupId != null && SELECTED_GROUPS.contains(groupId)) seen.add(recruit.getUUID());
         }
-        for (Map.Entry<UUID, GlowState> entry : List.copyOf(MODIFIED_GLOW.entrySet())) {
-            if (!seen.contains(entry.getKey())) {
-                entry.getValue().entity().setGlowingTag(entry.getValue().original());
-                MODIFIED_GLOW.remove(entry.getKey());
-            }
-        }
-        RTSSelectionOutlineState.replace(seen);
-    }
-
-    private static void restoreGlow(AbstractRecruitEntity recruit) {
-        GlowState state = MODIFIED_GLOW.remove(recruit.getUUID());
-        if (state != null) {
-            recruit.setGlowingTag(state.original());
-        }
+        RTSOutlineRegistry.replaceSelection(seen);
     }
 
     private static void clearGlow() {
-        for (GlowState state : List.copyOf(MODIFIED_GLOW.values())) {
-            state.entity().setGlowingTag(state.original());
-        }
-        MODIFIED_GLOW.clear();
-        RTSSelectionOutlineState.clear();
+        RTSOutlineRegistry.clearSelection();
     }
 
     /**
@@ -2626,7 +2606,7 @@ public final class RTSCameraController {
         int textX = panelX + 9;
         int textWidth = panelWidth - 16;
         int y = panelY + 7;
-        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.25.0-server.2 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
+        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.26.0-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
         y += lineHeight;
         drawHudLine(graphics,
                 (commandCursor ? "COMMAND" : "CAMERA LOOK") + " · " + SELECTED_GROUPS.size()
@@ -3595,8 +3575,6 @@ public final class RTSCameraController {
         HALT
     }
 
-    private record GlowState(AbstractRecruitEntity entity, boolean original) {
-    }
 
     private record RayContext(Vec3 start, Vec3 end) {
     }

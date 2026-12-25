@@ -1,6 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.mixin;
 
-import ee.lastpagans.recruitsrtscamera.client.RTSSelectionOutlineState;
+import ee.lastpagans.recruitsrtscamera.client.RTSOutlineRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -15,6 +15,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * overwrite that flag before the render pass on busy multiplayer clients, making the
  * selection outline disappear. Hooking Minecraft's actual outline decision is purely
  * client-side and does not touch scoreboard teams or synchronize glow state to anyone else.</p>
+ *
+ * <p>Only forces a positive answer for entities {@link RTSOutlineRegistry} styles (selection or
+ * inspection). It never forces a negative answer, so vanilla Glowing and other mods' glow are
+ * untouched.</p>
  */
 @Mixin(Minecraft.class)
 public abstract class MinecraftSelectionGlowMixin {
@@ -23,7 +27,7 @@ public abstract class MinecraftSelectionGlowMixin {
             Entity entity,
             CallbackInfoReturnable<Boolean> cir
     ) {
-        if (entity != null && RTSSelectionOutlineState.contains(entity.getUUID())) {
+        if (entity != null && RTSOutlineRegistry.overrides(entity.getUUID())) {
             cir.setReturnValue(true);
         }
     }

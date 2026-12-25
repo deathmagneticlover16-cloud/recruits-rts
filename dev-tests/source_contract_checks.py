@@ -824,7 +824,7 @@ require(cavalry_combat, "equippedMeleeDamage", "cavalry impact must include its 
 require(cavalry_combat, "state.lastSpeed", "cavalry impact must scale from measured travel speed")
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/ChargeSession.java"), "genuineAdvance", "charge momentum must come only from a measured genuine advance")
 require(stat_service, "movementPenalty /= 1.75D", "mounted carried weight impact must be 1.75x lower")
-require(network, 'PROTOCOL = "rts-camera-168"', "regiment snapshot (conditions, nine capabilities, officer) requires protocol 168")
+require(network, 'PROTOCOL = "rts-camera-169"', "individual inspection exchange and officer identity require protocol 169")
 require(pathfinder, "supportedRiseAhead", "mounted movement needs an early collision-backed rise probe")
 require(steering, "Math.max(current.y, 0.52D)",
         "local mounted steering must actively lift over a verified one-block rise")
@@ -1227,9 +1227,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.25.0-server.2", "semantic version must be updated")
-require(controller, "0.25.0-server.2 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.25.0-server.2.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.26.0-server.1", "semantic version must be updated")
+require(controller, "0.26.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.26.0-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1252,4 +1252,47 @@ require(source("src/main/java/ee/lastpagans/recruitsrtscamera/runtime/ServerThre
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleShockService.java"),
         "dispatch.dispatch(() -> process(", "shock dispatch must hand over the execution step only")
 
-print("0.25.0-server.2 source contracts passed")
+# Individual regiment inspection (0.26.0): one outline owner, vanilla outline pass only.
+_java = ROOT / "src/main/java/ee/lastpagans/recruitsrtscamera"
+if (_java / "client/RTSSelectionOutlineState.java").exists():
+    raise AssertionError("the yellow-only outline registry must be replaced by RTSOutlineRegistry")
+for _path in sorted(_java.rglob("*.java")):
+    _text = _path.read_text(encoding="utf-8")
+    if "setGlowingTag(" in _text:
+        raise AssertionError(f"{_path.relative_to(ROOT)}: RTS must not write the glowing entity flag")
+    if "MobEffects.GLOWING" in _text:
+        raise AssertionError(f"{_path.relative_to(ROOT)}: RTS must not apply the Glowing effect")
+_glow = source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/MinecraftSelectionGlowMixin.java")
+require(_glow, "RTSOutlineRegistry.overrides(", "the outline decision must use the single registry")
+forbid(_glow, "setReturnValue(false)", "RTS must never force a negative vanilla glow result")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/EntityTeamColorMixin.java"),
+        "RTSOutlineRegistry.outlineColor(", "outline colour must come from the same registry answer")
+_mixins = source("src/main/resources/recruits_rts_camera.mixins.json")
+_client_part = _mixins[_mixins.index('"client"'):]
+for _name in ("EntityTeamColorMixin", "MinecraftSelectionGlowMixin"):
+    if _name not in _client_part:
+        raise AssertionError(_name + " must stay a client-only mixin")
+_net = source("src/main/java/ee/lastpagans/recruitsrtscamera/network/RTSCameraNetwork.java")
+require(_net, "InspectionRequestPacket::handle,\n                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)",
+        "inspection requests must be PLAY_TO_SERVER")
+require(_net, "InspectionReportPacket::handle,\n                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)",
+        "inspection reports must be PLAY_TO_CLIENT")
+_service = source("src/main/java/ee/lastpagans/recruitsrtscamera/server/RegimentInspectionService.java")
+require(_service, "PacketDistributor.PLAYER.with(() -> player)", "inspection data goes only to the requester")
+require(_service, "TroopStatService.cached(", "inspection reads cached samples, never resamples inventories")
+forbid(_service, "ServerThreadGate", "inspection runs on the server thread already; no re-dispatch")
+_overlay = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/CommanderOverlay.java")
+require(_overlay, "RegimentInspectionState.updateHover(frameInspectionGroup, frameInspectionField)",
+        "the inspector resolves hover once per frame, including early returns")
+require(_overlay, "CommanderUiRegistry.hit(", "inspection hover uses the recorded row bounds")
+forbid(_overlay, "dynastyName", "the officer CV must not be shown in the inspector")
+forbid(_overlay, '"Foot " + Math.round(officer.foot())', "officer expertise lines must be removed from the inspector")
+require(_overlay, '"Officer: None"', "regiments without an officer show one compact line")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/client/InspectionLabelRenderer.java"),
+        '"textures/item/bread.png"', "Food per man labels use the vanilla bread sprite")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/troops/TroopStatService.java"),
+        "foodWeight += weight;", "food burden must reuse the load sampler's stackWeight")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/BattleMechanicsManager.java"),
+        "DEFAULT_SPACING, activity, geometry);", "per-member cohesion must come from the same sampling pass")
+
+print("0.26.0-server.1 source contracts passed")

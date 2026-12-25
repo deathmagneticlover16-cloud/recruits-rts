@@ -6,7 +6,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class RTSCameraNetwork {
-    private static final String PROTOCOL = "rts-camera-168";
+    private static final String PROTOCOL = "rts-camera-169";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RecruitsRTSCameraMod.MOD_ID, "main"),
@@ -72,6 +72,14 @@ public final class RTSCameraNetwork {
         CHANNEL.registerMessage(id++, MoraleItemsSyncPacket.class,
                 MoraleItemsSyncPacket::encode, MoraleItemsSyncPacket::decode,
                 MoraleItemsSyncPacket::handle,
+                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, InspectionRequestPacket.class,
+                InspectionRequestPacket::encode, InspectionRequestPacket::decode,
+                InspectionRequestPacket::handle,
+                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER));
+        CHANNEL.registerMessage(id++, InspectionReportPacket.class,
+                InspectionReportPacket::encode, InspectionReportPacket::decode,
+                InspectionReportPacket::handle,
                 java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, CameraObserverPacket.class,
                 CameraObserverPacket::encode, CameraObserverPacket::decode,

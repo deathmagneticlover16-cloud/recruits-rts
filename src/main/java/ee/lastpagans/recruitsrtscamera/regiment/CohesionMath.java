@@ -32,6 +32,24 @@ public final class CohesionMath {
     public record Sample(double raw, double alignment, double isolatedFraction) { }
 
     /**
+     * Optional per-member output of one {@link #sample} pass, for the read-only inspection
+     * overlay. Filled from the same measurements the regiment value uses; never a second
+     * geometry pass. {@code deviation[i]} is NaN when the regiment is not slot-controlled.
+     */
+    public static final class MemberGeometry {
+        public double[] deviation = new double[0];
+        public boolean[] isolated = new boolean[0];
+        public double tolerance;
+
+        void reset(int n, double tolerance) {
+            if (deviation.length != n) { deviation = new double[n]; isolated = new boolean[n]; }
+            java.util.Arrays.fill(deviation, Double.NaN);
+            java.util.Arrays.fill(isolated, false);
+            this.tolerance = tolerance;
+        }
+    }
+
+    /**
      * @param x member positions (x)
      * @param z member positions (z)
      * @param slotX intended positions, or null if the regiment has no slots (alignment then
@@ -40,16 +58,29 @@ public final class CohesionMath {
      */
     public static Sample sample(double[] x, double[] z, double[] slotX, double[] slotZ,
                                 double spacing, Activity activity) {
+        return sample(x, z, slotX, slotZ, spacing, activity, null);
+    }
+
+    /** As {@link #sample(double[], double[], double[], double[], double, Activity)}, also filling {@code members}. */
+    public static Sample sample(double[] x, double[] z, double[] slotX, double[] slotZ,
+                                double spacing, Activity activity, MemberGeometry members) {
         int n = x == null ? 0 : Math.min(x.length, z.length);
-        if (n == 0) return new Sample(0.0D, 0.0D, 1.0D);
-        if (n == 1) return new Sample(1.0D, 1.0D, 0.0D);
         double space = Math.max(0.6D, Double.isFinite(spacing) ? spacing : 1.2D);
         double tolerance = space * (activity == null ? Activity.MARCHING : activity).tolerance;
+        if (members != null) members.reset(n, tolerance);
+        if (n == 0) return new Sample(0.0D, 0.0D, 1.0D);
+        if (n == 1) {
+            if (members != null && slotX != null && slotZ != null && slotX.length >= 1 && slotZ.length >= 1) {
+                members.deviation[0] = Math.hypot(x[0] - slotX[0], z[0] - slotZ[0]);
+            }
+            return new Sample(1.0D, 1.0D, 0.0D);
+        }
 
         double errorTerm = 0.0D;
         if (slotX != null && slotZ != null && slotX.length >= n && slotZ.length >= n) {
             for (int i = 0; i < n; i++) {
                 double d = Math.hypot(x[i] - slotX[i], z[i] - slotZ[i]);
+                if (members != null) members.deviation[i] = d;
                 // Linear inside tolerance, saturating at 1 well outside it: one man stuck on a
                 // fence costs that one man, never the regiment.
                 errorTerm += Math.min(1.0D, Math.max(0.0D, (d - 0.5D * tolerance) / (2.5D * tolerance)));
@@ -66,13 +97,18 @@ public final class CohesionMath {
             errorTerm = CapabilityMath.clamp01((spread - expected) / (expected * 1.5D));
         }
 
-        double isolated = isolatedFraction(x, z, n, Math.max(3.0D * space, tolerance * 1.5D));
+        double isolated = isolatedFraction(x, z, n, Math.max(3.0D * space, tolerance * 1.5D),
+                members == null ? null : members.isolated);
         double alignment = 1.0D - errorTerm;
         double raw = CapabilityMath.clamp01(1.0D - 0.65D * errorTerm - 0.85D * isolated);
         return new Sample(raw, alignment, isolated);
     }
 
     static double isolatedFraction(double[] x, double[] z, int n, double radius) {
+        return isolatedFraction(x, z, n, radius, null);
+    }
+
+    static double isolatedFraction(double[] x, double[] z, int n, double radius, boolean[] isolatedOut) {
         Map<Long, int[]> cells = new HashMap<>();
         for (int i = 0; i < n; i++) {
             long key = key((int) Math.floor(x[i] / radius), (int) Math.floor(z[i] / radius));
@@ -100,7 +136,10 @@ public final class CohesionMath {
                     }
                 }
             }
-            if (!neighbour) isolated++;
+            if (!neighbour) {
+                isolated++;
+                if (isolatedOut != null && i < isolatedOut.length) isolatedOut[i] = true;
+            }
         }
         return (double) isolated / n;
     }

@@ -7,6 +7,7 @@ import ee.lastpagans.recruitsrtscamera.advisor.AdvisorClient;
 import ee.lastpagans.recruitsrtscamera.math.ScreenProjection;
 import ee.lastpagans.recruitsrtscamera.battle.GroupBattleSnapshot;
 import ee.lastpagans.recruitsrtscamera.regiment.Capability;
+import ee.lastpagans.recruitsrtscamera.regiment.InspectionPolicy;
 import ee.lastpagans.recruitsrtscamera.regiment.CapabilityValue;
 import ee.lastpagans.recruitsrtscamera.regiment.Encumbrance;
 import net.minecraft.client.Minecraft;
@@ -103,7 +104,24 @@ public final class CommanderOverlay {
         renderInternal(graphics, true);
     }
 
+    /** Row under the pointer in this frame's inspector, resolved once per frame. */
+    private static UUID frameInspectionGroup;
+    private static InspectionPolicy.Field frameInspectionField;
+
     private static void renderInternal(GuiGraphics graphics, boolean chatMode) {
+        // With chat open the normal pass bails out and the chat pass renders the panel: only the
+        // pass that actually draws the inspector decides the hover, so it never flips per frame.
+        boolean decides = chatMode || !(MC.screen instanceof ChatScreen);
+        frameInspectionGroup = null;
+        frameInspectionField = null;
+        try {
+            renderPanels(graphics, chatMode);
+        } finally {
+            if (decides) RegimentInspectionState.updateHover(frameInspectionGroup, frameInspectionField);
+        }
+    }
+
+    private static void renderPanels(GuiGraphics graphics, boolean chatMode) {
         CommanderUiRegistry.beginFrame();
         if (!RTSCommandFacade.active() || MC.font == null) {
             lastLayout = Layout.EMPTY;
@@ -541,9 +559,10 @@ public final class CommanderOverlay {
         int conditionRows = 3 + (ammoRow ? 1 : 0);
         int rowStep = HOVER_STAT_BAR_HEIGHT + HOVER_STAT_ROW_GAP;
         List<String> reasons = battle == null ? List.of() : reasonLines(battle);
-        int officerLines = battle == null || battle.officer() == null ? 0 : (battle.officer().dynastyName() != null ? 3 : 2);
+        // Encumbrance, Food per man, Experience and the single Officer line: 10 px each.
+        int managementLines = 4;
         int panelHeight = 18 + 11 + conditionRows * rowStep + 11 + Capability.values().length * rowStep
-                + 6 + 20 + officerLines * 10 + reasons.size() * 10 + 8;
+                + 6 + managementLines * 10 + reasons.size() * 10 + 8;
         int x = Math.max(6, virtualGuiWidth() - HOVER_STATS_WIDTH - 8);
         int preferredY = (virtualGuiHeight() - panelHeight) / 2;
         int bottomLimit = virtualGuiHeight() - PANEL_HEIGHT - 8;
@@ -652,33 +671,39 @@ public final class CommanderOverlay {
         CommanderUiRegistry.record(CommanderUiElementIds.STAT_FOOD_SUPPLY, hovered.groupId(),
                 left, rowY, panel.width() - 16, 9, battle == null ? Float.NaN : battle.foodPerMan());
         graphics.drawString(MC.font, food, left, rowY, MUTED, false);
+        if (battle != null && RTSCommandFacade.commandCursor()
+                && new Bounds(left, rowY, panel.x2() - 8, rowY + 9).contains(mouseX, mouseY)) {
+            tooltip = new String[]{"Food per man: " + oneDecimal(battle.foodPerMan()),
+                    "Real food items carried, averaged over the men. Hover to inspect each man:",
+                    "red = short of food (below the server's minimum supply), yellow = enough food but",
+                    "the food itself is a real burden, green = food supply is satisfactory.",
+                    "Green says nothing about the rest of his kit; movement uses the regiment's pooled load."};
+        }
         rowY += 10;
 
-        if (battle != null && battle.officer() != null) {
-            GroupBattleSnapshot.OfficerView officer = battle.officer();
-            CommanderUiRegistry.record(CommanderUiElementIds.HOVER_OFFICER, hovered.groupId(),
-                    left, rowY, panel.width() - 16, officerLines * 10, Float.NaN);
-            drawTrimmed(graphics, "Officer: " + officer.name(), left, rowY, panel.width() - 16, TEXT);
-            rowY += 10;
-            if (officer.foot() >= 0.0F) {
-                drawTrimmed(graphics, "Foot " + Math.round(officer.foot()) + "  Horse " + Math.round(officer.mounted())
-                        + "  Missile " + Math.round(officer.missile()) + "  Lead " + Math.round(officer.leadership()),
-                        left, rowY, panel.width() - 16, MUTED);
-            } else {
-                drawTrimmed(graphics, GroupBattleSnapshot.OfficerView.describe(officer.trainingStatus()),
-                        left, rowY, panel.width() - 16, MUTED);
-            }
-            if (RTSCommandFacade.commandCursor() && new Bounds(left, rowY - 10, panel.x2() - 8, rowY + 10).contains(mouseX, mouseY)) {
-                tooltip = new String[]{"Regiment officer", "Expertise sets how fast and how far this regiment trains.",
-                        "Training: " + GroupBattleSnapshot.OfficerView.describe(officer.trainingStatus()),
-                        "Men keep their training if the officer leaves or falls."};
-            }
-            rowY += 10;
-            if (officer.dynastyName() != null) {
-                drawTrimmed(graphics, "Of " + officer.dynastyName(), left, rowY, panel.width() - 16, MUTED);
-                rowY += 10;
-            }
+        double experience = battle == null ? -1.0D : battle.experience();
+        String experienceText = experience < 0.0D ? "Experience —" : "Experience: " + Math.round(experience);
+        CommanderUiRegistry.record(CommanderUiElementIds.STAT_EXPERIENCE, hovered.groupId(),
+                left, rowY, panel.width() - 16, 9, experience < 0.0D ? Float.NaN : (float) experience);
+        graphics.drawString(MC.font, experienceText, left, rowY, MUTED, false);
+        if (RTSCommandFacade.commandCursor() && new Bounds(left, rowY, panel.x2() - 8, rowY + 9).contains(mouseX, mouseY)) {
+            tooltip = new String[]{"Experience",
+                    "Acquired military proficiency relevant to the recruit's current role. This is not native XP or a new combat modifier.",
+                    "Average of each man's index (0-100). Hover to see every man: under 15 red, under 50 yellow."};
         }
+        rowY += 10;
+
+        // One compact officer line. Expertise, training status and origin are not shown here.
+        String officerText = officerLine(battle);
+        CommanderUiRegistry.record(CommanderUiElementIds.HOVER_OFFICER, hovered.groupId(),
+                left, rowY, panel.width() - 16, 9, Float.NaN);
+        drawTrimmed(graphics, officerText, left, rowY, panel.width() - 16,
+                battle != null && battle.officer() != null ? 0xFFFFAA00 : MUTED);
+        if (RTSCommandFacade.commandCursor() && new Bounds(left, rowY, panel.x2() - 8, rowY + 9).contains(mouseX, mouseY)) {
+            String full = officerTooltip(battle);
+            if (full != null) tooltip = new String[]{full};
+        }
+        rowY += 10;
         if (!reasons.isEmpty()) {
             CommanderUiRegistry.record(CommanderUiElementIds.HOVER_REASONS, hovered.groupId(),
                     left, rowY, panel.width() - 16, reasons.size() * 10, Float.NaN);
@@ -687,7 +712,40 @@ public final class CommanderOverlay {
                 rowY += 10;
             }
         }
+        resolveInspectionHover(hovered.groupId(), battle, mouseX, mouseY);
         if (tooltip != null) renderLinesTooltip(graphics, tooltip);
+    }
+
+    /**
+     * Choose the inspection mode from the row under the pointer, using exactly the bounds this
+     * frame recorded for the shown regiment. Rows that would show nothing (ammunition without
+     * shooters, no report yet) never activate inspection.
+     */
+    private static void resolveInspectionHover(UUID groupId, GroupBattleSnapshot battle, int mouseX, int mouseY) {
+        if (battle == null || groupId == null || !RTSCommandFacade.commandCursor()) return;
+        CommanderUiRegistry.Element row = CommanderUiRegistry.hit(mouseX, mouseY, groupId,
+                id -> InspectionPolicy.Field.fromUiId(id) != null);
+        if (row == null) return;
+        InspectionPolicy.Field field = InspectionPolicy.Field.fromUiId(row.id());
+        if (field == InspectionPolicy.Field.AMMUNITION && battle.ammunitionPerShooter() < 0.0F) return;
+        if (field == InspectionPolicy.Field.OFFICER && battle.officer() == null) return;
+        frameInspectionGroup = groupId;
+        frameInspectionField = field;
+    }
+
+    static String officerLine(GroupBattleSnapshot battle) {
+        if (battle == null) return "Officer: —";
+        GroupBattleSnapshot.OfficerView officer = battle.officer();
+        if (officer == null) return "Officer: None";
+        if (officer.name() == null) return "Officer: (unknown)";
+        return "Officer: " + officer.name();
+    }
+
+    private static String officerTooltip(GroupBattleSnapshot battle) {
+        if (battle == null || battle.officer() == null) return null;
+        GroupBattleSnapshot.OfficerView officer = battle.officer();
+        String name = officer.name() == null ? "Name not yet known" : officer.name();
+        return officer.loaded() ? name : name + " (not currently loaded)";
     }
 
     private static String[] conditionRow(GuiGraphics graphics, String id, UUID groupId, int x, int y, String label,

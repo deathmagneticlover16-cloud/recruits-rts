@@ -30,6 +30,9 @@ public final class RTSOfficerSavedData extends SavedData {
 
     private final Map<UUID, UUID> officerByGroup = new HashMap<>();
     private final Map<UUID, UUID> groupByOfficer = new HashMap<>();
+    /** Last verified display name per assigned officer, so an unloaded officer stays identifiable. */
+    private final Map<UUID, String> officerName = new HashMap<>();
+    public static final int MAX_NAME = 48;
     private final List<OfficerServiceSummary> outbox = new ArrayList<>();
 
     public static RTSOfficerSavedData get(ServerLevel level) {
@@ -41,6 +44,29 @@ public final class RTSOfficerSavedData extends SavedData {
     public UUID groupOf(UUID officerId) { return officerId == null ? null : groupByOfficer.get(officerId); }
     public Map<UUID, UUID> assignments() { return Map.copyOf(officerByGroup); }
 
+    /** Last verified name of an assigned officer, or null if it has never been sampled. */
+    public String officerName(UUID officerId) { return officerId == null ? null : officerName.get(officerId); }
+
+    /** Record the name of a verified, assigned, loaded officer. Ignored for unassigned entities. */
+    public void rememberName(UUID officerId, String name) {
+        if (officerId == null || !groupByOfficer.containsKey(officerId)) return;
+        String clean = sanitizeName(name);
+        if (clean == null || clean.equals(officerName.get(officerId))) return;
+        officerName.put(officerId, clean);
+        setDirty();
+    }
+
+    public static String sanitizeName(String name) {
+        if (name == null) return null;
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < name.length() && out.length() < MAX_NAME; i++) {
+            char c = name.charAt(i);
+            if (c >= 0x20 && c != 0x7F && c != '\u00A7') out.append(c);
+        }
+        String trimmed = out.toString().trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
     /** Assign, moving the officer off any previous regiment. Never two regiments per officer. */
     public void assign(UUID groupId, UUID officerId) {
         if (groupId == null || officerId == null) return;
@@ -48,6 +74,7 @@ public final class RTSOfficerSavedData extends SavedData {
         clearGroup(groupId);
         UUID previous = groupByOfficer.remove(officerId);
         if (previous != null) officerByGroup.remove(previous);
+        officerName.remove(officerId);
         officerByGroup.put(groupId, officerId);
         groupByOfficer.put(officerId, groupId);
         setDirty();
@@ -57,12 +84,14 @@ public final class RTSOfficerSavedData extends SavedData {
         UUID officer = officerByGroup.remove(groupId);
         if (officer != null) {
             groupByOfficer.remove(officer);
+            officerName.remove(officer);
             setDirty();
         }
     }
 
     public void clearOfficer(UUID officerId) {
         UUID group = groupByOfficer.remove(officerId);
+        officerName.remove(officerId);
         if (group != null) {
             officerByGroup.remove(group);
             setDirty();
@@ -95,6 +124,8 @@ public final class RTSOfficerSavedData extends SavedData {
             if (data.groupByOfficer.containsKey(officer)) continue; // never two regiments per officer
             data.officerByGroup.put(group, officer);
             data.groupByOfficer.put(officer, group);
+            String name = sanitizeName(tag.getString("name"));
+            if (name != null) data.officerName.put(officer, name);
         }
         for (Tag raw : root.getList("outbox", Tag.TAG_COMPOUND)) {
             if (data.outbox.size() >= OUTBOX_LIMIT) break;
@@ -116,6 +147,8 @@ public final class RTSOfficerSavedData extends SavedData {
             CompoundTag tag = new CompoundTag();
             tag.putUUID("group", group);
             tag.putUUID("officer", officer);
+            String name = officerName.get(officer);
+            if (name != null) tag.putString("name", name);
             assignments.add(tag);
         });
         root.put("assignments", assignments);

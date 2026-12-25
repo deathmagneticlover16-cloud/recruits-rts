@@ -15,7 +15,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * Owner-only regiment snapshot (protocol rts-camera-168). Sent by BattleMechanicsManager only to
+ * Owner-only regiment snapshot (protocol rts-camera-169). Sent by BattleMechanicsManager only to
  * the owning player; enemy players never receive another player's capabilities, training or
  * officer data.
  */
@@ -59,20 +59,17 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
             buffer.writeFloat(s.pooledLoadRatio());
             buffer.writeByte(s.encumbrance().ordinal());
             buffer.writeFloat(s.foodPerMan());
+            buffer.writeFloat(s.experience());
             buffer.writeByte(s.order());
             buffer.writeByte(s.chargePhase());
             buffer.writeVarInt(s.reasons());
             GroupBattleSnapshot.OfficerView officer = s.officer();
             buffer.writeBoolean(officer != null);
             if (officer != null) {
-                buffer.writeUtf(clip(officer.name()), MAX_NAME);
-                buffer.writeFloat(officer.foot());
-                buffer.writeFloat(officer.mounted());
-                buffer.writeFloat(officer.missile());
-                buffer.writeFloat(officer.leadership());
-                buffer.writeByte(officer.trainingStatus());
-                buffer.writeBoolean(officer.dynastyName() != null);
-                if (officer.dynastyName() != null) buffer.writeUtf(clip(officer.dynastyName()), MAX_NAME);
+                buffer.writeUUID(officer.officerId());
+                buffer.writeBoolean(officer.name() != null);
+                if (officer.name() != null) buffer.writeUtf(clip(officer.name()), MAX_NAME);
+                buffer.writeBoolean(officer.loaded());
             }
         }
     }
@@ -110,21 +107,19 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
             float ratio = buffer.readFloat();
             Encumbrance encumbrance = Encumbrance.fromWire(buffer.readByte());
             float food = buffer.readFloat();
+            float experience = buffer.readFloat();
             int order = buffer.readByte();
             int chargePhase = buffer.readByte();
             int reasons = buffer.readVarInt();
             GroupBattleSnapshot.OfficerView officer = null;
             if (buffer.readBoolean()) {
-                String name = buffer.readUtf(MAX_NAME);
-                float foot = buffer.readFloat(), mounted = buffer.readFloat(), missile = buffer.readFloat(),
-                        leadership = buffer.readFloat();
-                int status = buffer.readByte();
-                String dynasty = buffer.readBoolean() ? buffer.readUtf(MAX_NAME) : null;
-                officer = new GroupBattleSnapshot.OfficerView(name, foot, mounted, missile, leadership, status, dynasty);
+                UUID officerId = buffer.readUUID();
+                String name = buffer.readBoolean() ? buffer.readUtf(MAX_NAME) : null;
+                officer = new GroupBattleSnapshot.OfficerView(officerId, name, buffer.readBoolean());
             }
             groups.put(id, new GroupBattleSnapshot(current, baseline, routed, morale, moraleState, cohesion,
                     exhaustion, ammo, missileShare, capabilities, weight, capacity, ratio, encumbrance, food,
-                    order, chargePhase, reasons, officer));
+                    experience, order, chargePhase, reasons, officer));
         }
         return new BattleStateSyncPacket(groups);
     }

@@ -10,6 +10,7 @@ public final class CommanderUiElementIds {
     public static final String HOVER_GROUP_TITLE = "hover.group_title";
     public static final String STAT_ENCUMBRANCE = "stat.encumbrance";
     public static final String STAT_FOOD_SUPPLY = "stat.food_supply";
+    public static final String STAT_EXPERIENCE = "stat.experience";
     // Conditions (battlefield state, not ratings).
     public static final String COND_MORALE = "cond.morale";
     public static final String COND_COHESION = "cond.cohesion";
