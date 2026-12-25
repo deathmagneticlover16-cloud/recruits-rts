@@ -10,8 +10,6 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.server.ServerLifecycleHooks;
 
-import java.util.concurrent.ConcurrentLinkedQueue;
-
 /**
  * Single ownership point for shared RTS battle state.
  *
@@ -20,10 +18,15 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * formation runtime) is owned by the server thread. Off-thread callers must hand their mutation
  * to {@link #defer(Level, Runnable)}; it is drained at the start and end of every server tick,
  * strictly on the server thread, in submission order.</p>
+ *
+ * <p>The work passed in must be the execution body (for example {@code () -> applyNow(...)}),
+ * never a call back into the dispatching method: on the server thread it runs inline, so a
+ * self-dispatch would recurse. See {@link OwnerThreadDispatcher} for the full contract.</p>
  */
 @Mod.EventBusSubscriber(modid = RecruitsRTSCameraMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class ServerThreadGate {
-    private static final ConcurrentLinkedQueue<Runnable> PENDING = new ConcurrentLinkedQueue<>();
+    private static final OwnerThreadDispatcher DISPATCHER = new OwnerThreadDispatcher(message ->
+            RecruitsRTSCameraMod.LOGGER.error(message, new IllegalStateException("recursive RTS server-thread dispatch")));
     /** Hard cap per drain so a pathological producer can never stall a tick indefinitely. */
     private static final int MAX_PER_DRAIN = 65_536;
 
@@ -43,37 +46,25 @@ public final class ServerThreadGate {
 
     /**
      * Runs {@code work} now when already on the server thread; otherwise queues it for the next
-     * drain. Returns true when the work was deferred, so a caller can return early.
+     * drain. Exactly one execution either way. Returns nothing on purpose: the caller must not
+     * do the work itself as well.
      */
-    public static boolean defer(Level level, Runnable work) {
-        if (work == null) return false;
-        if (onServerThread(level)) {
-            work.run();
-            return false;
-        }
-        PENDING.add(work);
-        return true;
+    public static void defer(Level level, Runnable work) {
+        DISPATCHER.dispatch(onServerThread(level), work);
     }
 
     /** Unconditionally queue (used for work that must not re-enter the current call stack). */
     public static void later(Runnable work) {
-        if (work != null) PENDING.add(work);
+        DISPATCHER.later(work);
     }
 
     public static int pending() {
-        return PENDING.size();
+        return DISPATCHER.pending();
     }
 
     private static void drain() {
-        int budget = MAX_PER_DRAIN;
-        Runnable work;
-        while (budget-- > 0 && (work = PENDING.poll()) != null) {
-            try {
-                work.run();
-            } catch (RuntimeException exception) {
-                RecruitsRTSCameraMod.LOGGER.error("Deferred RTS server-thread task failed", exception);
-            }
-        }
+        DISPATCHER.drain(MAX_PER_DRAIN, exception ->
+                RecruitsRTSCameraMod.LOGGER.error("Deferred RTS server-thread task failed", exception));
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
@@ -94,6 +85,6 @@ public final class ServerThreadGate {
 
     @SubscribeEvent
     public static void onStop(ServerStoppedEvent event) {
-        PENDING.clear();
+        DISPATCHER.clear();
     }
 }

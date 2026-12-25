@@ -1,3 +1,11 @@
+Recruits: RTS Camera 0.25.0-server.2
+Server-thread dispatch fix
+
+- Fixed an infinite recursion (StackOverflowError) in morale shocks. BattleMechanicsManager.applyShock and adjustGroupMorale handed ServerThreadGate.defer a lambda that called the same method again, and defer runs work inline on the server thread. Dispatch (MoraleShockService.submit, from any thread) is now separate from execution (MoraleShockService.process, on the server thread only), and each shock is processed exactly once.
+- ServerThreadGate now delegates to OwnerThreadDispatcher. defer no longer returns a "was deferred" flag, an inline nesting guard turns any future self-dispatch into a single logged error instead of a crash, and failing deferred tasks are logged without being retried.
+- Audited every other ServerThreadGate.defer and later caller (smoke, cavalry controller, runtime registry, death sounds, routing, officer service, formation controller, hurt, death, exhaustion and cohesion handlers). None re-dispatches itself. The duplicated death and leave clean-ups are idempotent.
+- New regression test ServerThreadDispatchSelfTest (server-thread and worker-thread submission, concurrent workers, cross-thread dedupe, nested dispatch, a bounded self-dispatch, the drain budget and errors), plus a source contract that rejects self-dispatching defer lambdas.
+
 Recruits: RTS Camera 0.25.0-server.1
 Regiment, combat AI, statistics and officer overhaul
 

@@ -232,6 +232,10 @@ The snapshot is sent only to the regiment's owner.
   - contagion queries the spatial index within 40 blocks;
   - a charge's gap measurement is O(n + m).
 - Hurt events that can arrive on worker threads only read cached state or defer their writes through `ServerThreadGate`. Charge sessions are guarded by the `ChargeManager` lock.
+- **Dispatch is separate from execution.** `ServerThreadGate.defer` (backed by `runtime/OwnerThreadDispatcher`) runs the work inline on the server thread or queues it from a worker thread: exactly once either way. It returns nothing, so a caller cannot run the work again itself.
+  - The lambda handed to `defer` must be the execution body, never the dispatching method. `applyShock` hands off `MoraleShockService.process`, and `adjustGroupMorale` hands off `writeMorale`.
+  - If code dispatches itself by mistake, inline nesting stops at 32 levels. The rest is queued and the bug is logged once, so the server does not crash with a stack overflow.
+  - `dev-tests/source_contract_checks.py` rejects any `defer` lambda that calls its own enclosing method, and `ServerThreadDispatchSelfTest` covers calls from both the server thread and worker threads.
 - Every order packet is validated on the server through `ServerGroupResolver` and `RegimentOrderRegistry`.
 
 ## 9. Configuration and migration

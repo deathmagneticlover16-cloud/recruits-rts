@@ -32,6 +32,7 @@ import ee.lastpagans.recruitsrtscamera.regiment.ChargeSession;
 import ee.lastpagans.recruitsrtscamera.regiment.CohesionMath;
 import ee.lastpagans.recruitsrtscamera.regiment.Encumbrance;
 import ee.lastpagans.recruitsrtscamera.regiment.MoraleMath;
+import ee.lastpagans.recruitsrtscamera.regiment.MoraleShockService;
 import ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders;
 import ee.lastpagans.recruitsrtscamera.runtime.RecruitRuntimeBrain;
 import net.minecraft.core.BlockPos;
@@ -104,6 +105,8 @@ public final class BattleMechanicsManager {
     private static final Map<UUID, CombatState> COMBAT = new ConcurrentHashMap<>();
     private static final Map<UUID, RegimentState> REGIMENTS = new ConcurrentHashMap<>();
     private static final Map<String, Long> ADVISOR_COOLDOWNS = new ConcurrentHashMap<>();
+    /** Dispatch (any thread) is separate from execution (server thread); see MoraleShockService. */
+    private static final MoraleShockService SHOCKS = new MoraleShockService(work -> ServerThreadGate.defer(null, work));
     private static int tickCounter;
 
     private BattleMechanicsManager() {
@@ -135,6 +138,7 @@ public final class BattleMechanicsManager {
         ChargeManager.retain(runtime.keySet(), now);
         REGIMENTS.keySet().removeIf(id -> !runtime.containsKey(id) && !RoutedGroupManager.isGroupRouting(id)
                 && !COMBAT.containsKey(id));
+        SHOCKS.retain(REGIMENTS.keySet());
         if (tickCounter % 20 == 0) {
             syncPlayers(server, runtime);
         }
@@ -382,7 +386,7 @@ public final class BattleMechanicsManager {
                     DEFAULT_SPACING, activity);
             double previous = state.cohesion;
             state.cohesion = CohesionMath.smooth(previous, sample.raw(), seconds, state.discipline);
-            boolean shocked = now - state.lastShockTick < 60L;
+            boolean shocked = now - SHOCKS.lastShockTick(group.groupId) < 60L;
             state.reasons = CohesionMath.reasons(previous, state.cohesion, sample, shocked);
             ChargeManager.sample(group.level, group.groupId, group.members, state.cohesion,
                     group.averageExhaustion(), group.average(Capability.MOBILITY), SAMPLE_INTERVAL);
@@ -417,16 +421,22 @@ public final class BattleMechanicsManager {
      * @param rawShock positive morale points before Resolve
      */
     public static void applyShock(ServerLevel level, UUID groupId, String key, double rawShock) {
-        if (level == null || groupId == null || !(rawShock > 0.0D)) return;
-        if (ServerThreadGate.defer(level, () -> applyShock(level, groupId, key, rawShock))) return;
-        RegimentState state = REGIMENTS.computeIfAbsent(groupId, id -> new RegimentState());
-        long now = level.getGameTime();
-        double effective = state.ledger.admit(key, rawShock, now);
-        if (effective <= 0.0D) return;
-        state.lastShockTick = now;
-        double delta = MoraleMath.resolvedShock(effective, state.resolve);
-        if (groupHasMoraleItem(level, groupId)) delta *= 0.80D;
-        writeMorale(level, groupId, (float) delta);
+        if (level == null) return;
+        SHOCKS.submit(new LevelShockEnvironment(level), groupId, key, rawShock);
+    }
+
+    /** Server-thread view of one level for the shock service's execution step. */
+    private record LevelShockEnvironment(ServerLevel level) implements MoraleShockService.Environment {
+        @Override public long now() { return level.getGameTime(); }
+
+        @Override public double resolve(UUID groupId) {
+            RegimentState state = REGIMENTS.get(groupId);
+            return state == null ? 35.0D : state.resolve;
+        }
+
+        @Override public boolean standardPresent(UUID groupId) { return groupHasMoraleItem(level, groupId); }
+
+        @Override public void applyMorale(UUID groupId, double delta) { writeMorale(level, groupId, (float) delta); }
     }
 
     private static void writeMorale(ServerLevel level, UUID groupId, float delta) {
@@ -806,8 +816,9 @@ public final class BattleMechanicsManager {
             applyShock(level, groupId, null, -delta);
             return;
         }
-        if (ServerThreadGate.defer(level, () -> adjustGroupMorale(level, groupId, delta))) return;
-        writeMorale(level, groupId, delta);
+        // Dispatch the execution body, never this method: inline on the server thread, queued
+        // from a worker thread, exactly once either way.
+        ServerThreadGate.defer(level, () -> writeMorale(level, groupId, delta));
     }
 
     public static void recoverFatigue(AbstractRecruitEntity recruit, double amount) {
@@ -887,6 +898,7 @@ public final class BattleMechanicsManager {
         LAST_POSITIONS.clear();
         COMBAT.clear();
         REGIMENTS.clear();
+        SHOCKS.clear();
         ADVISOR_COOLDOWNS.clear();
         tickCounter = 0;
     }
@@ -897,9 +909,7 @@ public final class BattleMechanicsManager {
         int reasons;
         double resolve = 35.0D;
         double discipline = 30.0D;
-        long lastShockTick = Long.MIN_VALUE / 4;
         MoraleMath.State moraleState = MoraleMath.State.STEADY;
-        final MoraleMath.ShockLedger ledger = new MoraleMath.ShockLedger();
     }
 
     private static final class GroupRuntime {

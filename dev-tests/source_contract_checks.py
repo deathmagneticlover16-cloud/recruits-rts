@@ -644,7 +644,8 @@ require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleMat
         "ordinary rout susceptibility must stay at 4")
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleMath.java"), "ROUT_RANGED_IN_MELEE = 8.0F",
         "archer-heavy groups caught in melee must retain their stronger rout vulnerability")
-require(battle, "state.ledger.admit(key, rawShock, now)", "every morale shock must pass the shared ledger")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleShockService.java"), ".admit(key, rawShock, now)", "every morale shock must pass the shared ledger")
+require(battle, "SHOCKS.submit(", "applyShock must go through the shock service")
 require(battle, "TacticalCombatManager.ranged(recruit)",
         "archer melee vulnerability must use the actual tactical ranged classification")
 require(battle, "import ee.lastpagans.recruitsrtscamera.combat.TacticalCombatManager;",
@@ -1226,8 +1227,29 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.25.0-server.1", "semantic version must be updated")
-require(controller, "0.25.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.25.0-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.25.0-server.2", "semantic version must be updated")
+require(controller, "0.25.0-server.2 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.25.0-server.2.jar", "build helper version must be updated")
 
-print("0.25.0-server.1 source contracts passed")
+# Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
+# deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
+# over the execution body, never re-enter the dispatching method.
+import re as _re
+_method = _re.compile(r"(?:public|private|protected|static)[^;{=()]*?\b(\w+)\s*\([^)]*\)\s*(?:throws [\w., ]+)?\{")
+_dispatch = _re.compile(r"ServerThreadGate\.defer\([^;]*?->\s*\{?\s*(\w+)\(", _re.S)
+for _path in sorted((ROOT / "src/main/java").rglob("*.java")):
+    _text = _path.read_text(encoding="utf-8")
+    for _call in _dispatch.finditer(_text):
+        _enclosing = None
+        for _decl in _method.finditer(_text, 0, _call.start()):
+            _enclosing = _decl.group(1)
+        if _enclosing is not None and _enclosing == _call.group(1):
+            raise AssertionError(f"{_path.relative_to(ROOT)}: {_enclosing} re-dispatches itself through "
+                                 "ServerThreadGate.defer (infinite recursion on the server thread)")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/runtime/ServerThreadGate.java"),
+        "public static void defer(Level level, Runnable work)",
+        "defer must not return a 'was deferred' flag that tempts callers to run the work twice")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleShockService.java"),
+        "dispatch.dispatch(() -> process(", "shock dispatch must hand over the execution step only")
+
+print("0.25.0-server.2 source contracts passed")
