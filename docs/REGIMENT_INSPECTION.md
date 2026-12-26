@@ -55,7 +55,9 @@ Colours, used for the outline, the label border and the label text:
 - `client/InspectionLabelRenderer` draws them in the existing tactical world-render pass.
 - Each label is anchored to the interpolated entity position plus its height; mounted soldiers follow the rider.
 - Labels face the camera, keep a clamped on-screen size, and are culled by the frustum and beyond 192 blocks. The outline stays visible regardless.
-- They are drawn in three batched passes through the vanilla buffer source: plates, icons, then text.
+- Since 0.27.0 a label is a vanilla icon of about 10 px centred above short, shadowed text in the diagnostic colour. There are no plates, backgrounds or custom textures (the old `textures/gui/inspection/*.png` files were removed).
+- Morale is text only, and the officer label has no icon.
+- They are drawn in two batched passes through the vanilla buffer source: icons, then text.
 
 ## 3. Fields, sources and thresholds
 
@@ -65,12 +67,12 @@ All thresholds are provisional display bands defined in `regiment/InspectionPoli
 | --- | --- | --- | --- | --- |
 | Food per man (`stat.food_supply`) | vanilla bread | food items carried | load sampler (`TroopStatService.calculateLoad`): same item count as the regiment average, food weight from the same `stackWeight` pass | adequate / enough food but the surplus is a burden / below the minimum |
 | Experience (`stat.experience`, new row) | experience bottle | index 0-100 | cached acquired training (`SoldierStats.training`) | ≥ 50 / 15-49 / < 15 |
-| Encumbrance (`stat.encumbrance`) | weight | % of capacity, unclamped | `carriedWeight / capacity` with `Encumbrance` categories | Light / Moderate, Heavy or over 100% / Overburdened |
-| Ammunition (`cond.ammunition`) | arrow | compatible reserve, plus "+1 loaded" for a charged crossbow | load sampler, compatible with the carried weapons | ≥ 8 / 1-7 / 0; men who cannot shoot are not applicable |
-| Exhaustion (`cond.exhaustion`) | slowness | % | exhaustion owner's per-soldier store | Fresh / Winded or Tired / Exhausted (32, 58, 82 from `ExhaustionStages`) |
-| Morale (`cond.morale`) | flag | native morale | the recruit's own morale and routing state | ≥ 25 / below the wavering line (25) / below the rout line (4) or routing |
-| Protection (`stat.protection`) | shield | rating | `Capability.PROTECTION` from the capability pipeline | ≥ 50 / 20-49 / < 20 |
-| Cohesion (`cond.cohesion`) | formation | slot deviation in blocks, or "Isolated" / "In body" | per-member output of the cohesion sampling pass (`CohesionMath.MemberGeometry`) | within tolerance / beyond tolerance / beyond 3× tolerance or isolated |
+| Encumbrance (`stat.encumbrance`) | vanilla iron ingot | % of capacity, unclamped | `carriedWeight / capacity` with `Encumbrance` categories | Light / Moderate, Heavy or over 100% / Overburdened |
+| Ammunition (`cond.ammunition`) | vanilla arrow | compatible reserve, plus "+1 loaded" for a charged crossbow | load sampler, compatible with the carried weapons | ≥ 8 / 1-7 / 0; men who cannot shoot are not applicable |
+| Exhaustion (`cond.exhaustion`) | vanilla slowness effect | % | exhaustion owner's per-soldier store | Fresh / Winded or Tired / Exhausted (32, 58, 82 from `ExhaustionStages`) |
+| Morale (`cond.morale`) | none (text only) | native morale | the recruit's own morale and routing state | ≥ 45 / below the wavering line (45) / below the rout line (20) or routing |
+| Protection (`stat.protection`) | vanilla iron chestplate | rating | `Capability.PROTECTION` from the capability pipeline | ≥ 50 / 20-49 / < 20 |
+| Cohesion (`cond.cohesion`) | vanilla lead | slot deviation in blocks, or "Isolated" / "In body" | per-member output of the cohesion sampling pass (`CohesionMath.MemberGeometry`) | within tolerance / beyond tolerance / beyond 3× tolerance or isolated |
 | Officer (`hover.officer`) | none | name in gold | RTS officer assignment (`RTSOfficerSavedData`) | gold outline on the assigned officer only |
 
 **Food:**
@@ -140,11 +142,11 @@ The inspector shows exactly one officer line:
 
 Officer mode needs no member data. It uses the owner-only group report, which now also carries the regiment's average Experience.
 
-The protocol is now `rts-camera-169`.
+The protocol is now `rts-camera-170` (0.27.0 adds the command term, drill activity and the drill request).
 
 ## 6. In-game verification (pending)
 
-These need a real client and have **not** been verified in game yet:
+These need a real client and have **not** been verified in game yet. 0.27.0 adds: check that labels show the vanilla icon above the shadowed text, with no plate, that morale shows text only, and that labels stay legible over bright terrain.
 
 1. **Food per man:** hover it with a mixed regiment (8 bread; 38 food with a moderate kit; 2 food; no food plus heavy armour; 8 food plus heavy armour). Expect green, yellow, red, red and green, with bread icons and real counts.
 2. **Other rows:** hover each of the other seven rows and check the colours against the table above. Melee men in Ammunition mode must have no outline.

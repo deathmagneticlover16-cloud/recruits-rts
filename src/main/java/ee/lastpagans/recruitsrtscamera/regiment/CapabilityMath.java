@@ -10,9 +10,12 @@ import java.util.Map;
  *   <li><b>base</b> - what an ordinary, untrained Recruit of that carrier type brings;</li>
  *   <li><b>training</b> - acquired proficiency stored on the individual soldier;</li>
  *   <li><b>equipment</b> - real carried equipment or mount (only where it changes that skill);</li>
+ *   <li><b>command</b> - temporary contribution of a present, eligible assigned officer
+ *       ({@link CommandMath}); never stored as training, never Protection/Mobility/Endurance;</li>
  *   <li><b>condition</b> - current exhaustion (the only condition applied to capabilities).</li>
  * </ul>
  *
+ * The sum is clamped once ({@link #SKILL_CEILING} for skills).
  * Morale and cohesion are deliberately not capability modifiers: morale is consumed by the
  * routing model and cohesion by charge readiness/bracing and formation recovery.
  *
@@ -53,36 +56,52 @@ public final class CapabilityMath {
     }
 
     public static Map<Capability, CapabilityValue> evaluate(SoldierInputs in) {
+        return evaluate(in, Map.of());
+    }
+
+    /**
+     * @param command the present officer's temporary contribution ({@link CommandMath#contribution});
+     *                entries for Protection, Mobility and Endurance are ignored
+     */
+    public static Map<Capability, CapabilityValue> evaluate(SoldierInputs in, Map<Capability, Double> command) {
+        Map<Capability, Double> cmd = command == null ? Map.of() : command;
         EnumMap<Capability, CapabilityValue> out = new EnumMap<>(Capability.class);
         double fatigue = clamp01(in.exhaustion() / 100.0D);
         out.put(Capability.MELEE_SKILL, skill(Capability.MELEE_SKILL, 35.0D,
-                in.trained(Capability.MELEE_SKILL), 0.0D, -15.0D * fatigue));
+                in.trained(Capability.MELEE_SKILL), 0.0D, term(cmd, Capability.MELEE_SKILL), -15.0D * fatigue));
         out.put(Capability.MELEE_DEFENCE, skill(Capability.MELEE_DEFENCE, 30.0D,
-                in.trained(Capability.MELEE_DEFENCE), 0.0D, -12.0D * fatigue));
+                in.trained(Capability.MELEE_DEFENCE), 0.0D, term(cmd, Capability.MELEE_DEFENCE), -12.0D * fatigue));
         out.put(Capability.PROTECTION, protection(in.armorPoints(), in.armorToughness(), in.shield()));
         out.put(Capability.CHARGE_BONUS, skill(Capability.CHARGE_BONUS, in.mounted() ? 45.0D : 20.0D,
-                in.trained(Capability.CHARGE_BONUS), in.chargeWeapon() ? 8.0D : 0.0D, -20.0D * fatigue));
+                in.trained(Capability.CHARGE_BONUS), in.chargeWeapon() ? 8.0D : 0.0D,
+                term(cmd, Capability.CHARGE_BONUS), -20.0D * fatigue));
         out.put(Capability.MISSILE_SKILL, in.rangedWeapon()
                 ? skill(Capability.MISSILE_SKILL, 30.0D, in.trained(Capability.MISSILE_SKILL),
-                in.heavyRangedWeapon() ? 8.0D : 0.0D, -12.0D * fatigue)
+                in.heavyRangedWeapon() ? 8.0D : 0.0D, term(cmd, Capability.MISSILE_SKILL), -12.0D * fatigue)
                 : CapabilityValue.unavailable(Capability.MISSILE_SKILL));
         out.put(Capability.DISCIPLINE, skill(Capability.DISCIPLINE, 30.0D,
-                in.trained(Capability.DISCIPLINE), 0.0D, 0.0D));
+                in.trained(Capability.DISCIPLINE), 0.0D, term(cmd, Capability.DISCIPLINE), 0.0D));
         out.put(Capability.RESOLVE, skill(Capability.RESOLVE, 35.0D,
-                in.trained(Capability.RESOLVE), 0.0D, 0.0D));
+                in.trained(Capability.RESOLVE), 0.0D, term(cmd, Capability.RESOLVE), 0.0D));
+        // Endurance: never a command term (conditioning is earned in drill, stored as training).
         out.put(Capability.ENDURANCE, skill(Capability.ENDURANCE, 35.0D,
-                in.trained(Capability.ENDURANCE), 0.0D, 0.0D));
+                in.trained(Capability.ENDURANCE), 0.0D, 0.0D, 0.0D));
         out.put(Capability.MOBILITY, mobility(in.carrierBaseSpeed(), in.encumbranceSpeedLoss(),
                 in.exhaustionSpeedLoss(), in.footReferenceSpeed()));
         return out;
     }
 
+    private static double term(Map<Capability, Double> command, Capability capability) {
+        Double v = command.get(capability);
+        return v == null || !Double.isFinite(v) ? 0.0D : Math.max(0.0D, Math.min(30.0D, v));
+    }
+
     private static CapabilityValue skill(Capability capability, double base, double training,
-                                         double equipment, double condition) {
-        CapabilityValue raw = CapabilityValue.of(capability, base, training, equipment, condition);
+                                         double equipment, double command, double condition) {
+        CapabilityValue raw = CapabilityValue.of(capability, base, training, equipment, command, condition);
         double capped = Math.min(SKILL_CEILING, raw.value());
         return new CapabilityValue(capability, true, raw.base(), raw.training(), raw.equipment(),
-                raw.condition(), capped);
+                raw.command(), raw.condition(), capped);
     }
 
     /** Equipment-derived description of real protection (not an extra damage reduction). */

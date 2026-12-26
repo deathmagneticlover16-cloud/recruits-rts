@@ -26,7 +26,8 @@ import java.util.regex.Pattern;
  * and the contract is unit-testable. Not thread-safe: server thread only.</p>
  */
 public final class OfficerIntegration {
-    public static final int API_VERSION = 1;
+    /** 2: service summaries carry a kind (drill or battle). */
+    public static final int API_VERSION = 2;
     public static final int SCHEMA_VERSION = 1;
     public static final double MAX_STARTING_KNOWLEDGE = 60.0D;
     public static final double MIN_POTENTIAL = 0.5D;

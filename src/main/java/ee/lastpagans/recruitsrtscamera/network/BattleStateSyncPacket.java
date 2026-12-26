@@ -15,7 +15,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * Owner-only regiment snapshot (protocol rts-camera-169). Sent by BattleMechanicsManager only to
+ * Owner-only regiment snapshot (protocol rts-camera-170). Sent by BattleMechanicsManager only to
  * the owning player; enemy players never receive another player's capabilities, training or
  * officer data.
  */
@@ -51,6 +51,7 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
                 buffer.writeFloat((float) v.base());
                 buffer.writeFloat((float) v.training());
                 buffer.writeFloat((float) v.equipment());
+                buffer.writeFloat((float) v.command());
                 buffer.writeFloat((float) v.condition());
                 buffer.writeFloat((float) v.value());
             }
@@ -63,6 +64,8 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
             buffer.writeByte(s.order());
             buffer.writeByte(s.chargePhase());
             buffer.writeVarInt(s.reasons());
+            buffer.writeByte(s.activity());
+            buffer.writeByte(s.activityReason());
             GroupBattleSnapshot.OfficerView officer = s.officer();
             buffer.writeBoolean(officer != null);
             if (officer != null) {
@@ -73,6 +76,8 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
             }
         }
     }
+
+    private static double finite(float value) { return Float.isFinite(value) ? value : 0.0D; }
 
     private static String clip(String value) {
         if (value == null) return "";
@@ -99,8 +104,9 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
                     capabilities.put(capability, CapabilityValue.unavailable(capability));
                     continue;
                 }
-                capabilities.put(capability, new CapabilityValue(capability, true, buffer.readFloat(),
-                        buffer.readFloat(), buffer.readFloat(), buffer.readFloat(), buffer.readFloat()));
+                capabilities.put(capability, new CapabilityValue(capability, true, finite(buffer.readFloat()),
+                        finite(buffer.readFloat()), finite(buffer.readFloat()), finite(buffer.readFloat()),
+                        finite(buffer.readFloat()), finite(buffer.readFloat())));
             }
             float weight = buffer.readFloat();
             float capacity = buffer.readFloat();
@@ -111,6 +117,8 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
             int order = buffer.readByte();
             int chargePhase = buffer.readByte();
             int reasons = buffer.readVarInt();
+            int activity = buffer.readByte();
+            int activityReason = buffer.readByte();
             GroupBattleSnapshot.OfficerView officer = null;
             if (buffer.readBoolean()) {
                 UUID officerId = buffer.readUUID();
@@ -119,7 +127,7 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
             }
             groups.put(id, new GroupBattleSnapshot(current, baseline, routed, morale, moraleState, cohesion,
                     exhaustion, ammo, missileShare, capabilities, weight, capacity, ratio, encumbrance, food,
-                    experience, order, chargePhase, reasons, officer));
+                    experience, order, chargePhase, reasons, activity, activityReason, officer));
         }
         return new BattleStateSyncPacket(groups);
     }

@@ -6,17 +6,23 @@ import java.util.EnumMap;
 import java.util.Map;
 
 /**
- * Passive regiment training under an assigned officer, and officer expertise growth.
+ * Deliberate drill under an assigned officer, and officer expertise growth.
  *
- * <p>Training is stored on individual soldiers. An officer determines both how fast a soldier
- * improves and the proficiency ceiling they can develop. A weaker officer never erases skill
- * learned under a better one: {@link #train} never lowers a value. Rates are per minute of
- * eligible service; callers accrue minutes in batches (never per tick).</p>
+ * <p>Training is stored on individual soldiers and is gained only during an explicit,
+ * owner-started drill session at an authorized location (DrillService). There is no passive
+ * training. An officer determines both how fast a soldier improves and the proficiency ceiling
+ * they can develop. A weaker officer never erases skill learned under a better one:
+ * {@link #train} never lowers a value. Rates are per minute of valid drill; callers accrue
+ * minutes in batches (never per tick).</p>
+ *
+ * <p>Calibration (provisional): an ordinary officer (20 expertise) brings a fully relevant
+ * capability from 0 to half of its ceiling (7.2 of 14.4) in about 91 minutes of valid drill,
+ * see {@link #minutesToHalfCeiling}.</p>
  */
 public final class TrainingMath {
     public static final double ORDINARY_EXPERTISE = 20.0D;
     public static final double MAX_EXPERTISE = 100.0D;
-    private static final double BASE_RATE_PER_MINUTE = 0.08D;
+    public static final double BASE_RATE_PER_MINUTE = 0.25D;
 
     private TrainingMath() { }
 
@@ -125,6 +131,25 @@ public final class TrainingMath {
         double scale = Math.min(1.0D, soldiers / 12.0D) * CapabilityMath.clamp01(domainShare);
         double headroom = Math.max(0.0D, 1.0D - current / MAX_EXPERTISE);
         return Math.min(0.5D, 0.012D * Math.min(minutes, 60.0D) * scale * headroom);
+    }
+
+    /** Minutes of valid drill to reach half of the ceiling from zero (closed form of {@link #train}). */
+    public static double minutesToHalfCeiling(Expertise officer, Role role, Capability capability, double rateScale) {
+        double ceiling = ceiling(officer, role, capability);
+        double rate = ratePerMinute(officer, role, capability, rateScale);
+        if (!(ceiling > 0.0D) || !(rate > 0.0D)) return Double.POSITIVE_INFINITY;
+        return ceiling * Math.log(2.0D) / rate;
+    }
+
+    /**
+     * Officer expertise from one credible battle, granted once per encounter to a surviving,
+     * assigned officer. Scaled by the share of genuine participants in the domain's role, needs
+     * real fighting (at least six distinct participants), diminishing with expertise.
+     */
+    public static double battleService(double current, int participants, double domainShare) {
+        if (participants < 6 || !(domainShare > 0.0D)) return 0.0D;
+        double headroom = Math.max(0.0D, 1.0D - current / MAX_EXPERTISE);
+        return 1.5D * Math.min(1.0D, participants / 24.0D) * CapabilityMath.clamp01(domainShare) * headroom;
     }
 
     /** One-off battle participation award, granted at most once per combat session. */

@@ -72,6 +72,8 @@ public final class ChargeManager {
         double lastDistance = Double.NaN;
         final Map<UUID, Double> contactMomentum = new HashMap<>();
         final Set<UUID> struck = new HashSet<>();
+        /** One bounded contact episode per defending regiment. */
+        final Map<UUID, ee.lastpagans.recruitsrtscamera.regiment.ChargeContactEpisode> episodes = new HashMap<>();
         boolean failedContact;
 
         Runtime(ChargeSession session, UUID targetGroup, UUID targetEntity, boolean mounted) {
@@ -236,8 +238,8 @@ public final class ChargeManager {
             }
             momentum = contact;
         } else if (mounted) {
-            // Unordered mounted contact still has real physical momentum, but no coordinated
-            // regimental impact: it counts for less and shares the same resolution.
+            // Unordered mounted contact still has real physical momentum (bonus damage), but no
+            // coordinated regimental impact: it never produces a regiment shock (see below).
             momentum = 0.6D;
         } else {
             return 0.0D;
@@ -256,16 +258,30 @@ public final class ChargeManager {
         double impactScale = mounted ? RTSServerConfig.CAVALRY_CHARGE_DAMAGE.get() : RTSServerConfig.FOOT_CHARGE_DAMAGE.get();
         ChargeImpact.Result result = ChargeImpact.resolve(attack, defence, impactScale, weaponDamage);
 
-        if (victimGroup != null && result.shock() > 0.0D
-                && (runtime == null || runtime.session.claimShock(victimGroup))) {
+        // Regiment shock only from an ordered charge, through one bounded contact episode per
+        // defending regiment: distinct strikers and the frontage they reach publish increments
+        // toward one regiment-scale budget. A lone rider cannot break a regiment.
+        if (runtime != null && victimGroup != null && result.shock() > 0.0D) {
             double configured = mounted
                     ? (rangedVictim ? RTSServerConfig.CAVALRY_RANGED_SHOCK.get() : RTSServerConfig.CAVALRY_MELEE_SHOCK.get())
                     : RTSServerConfig.FOOT_CHARGE_SHOCK.get();
-            String key = runtime != null ? "charge:" + runtime.session.id()
-                    : "contact:" + attacker.getGroup() + ":" + (level.getGameTime() / 200L);
-            BattleMechanicsManager.applyShock(level, victimGroup, key, result.shock() / 12.0D * configured);
-            // A successful impact breaks the struck regiment's order once (Discipline resists).
-            BattleMechanicsManager.disruptCohesion(victimGroup, Math.min(0.35D, result.shock() / 40.0D));
+            long now = level.getGameTime();
+            ee.lastpagans.recruitsrtscamera.regiment.ChargeContactEpisode episode = runtime.episodes.get(victimGroup);
+            if (episode == null && runtime.episodes.size() < 16) {
+                episode = new ee.lastpagans.recruitsrtscamera.regiment.ChargeContactEpisode(now,
+                        RecruitSpatialIndex.group(level, attacker.getGroup()).size(),
+                        RecruitSpatialIndex.group(level, victimGroup).size());
+                runtime.episodes.put(victimGroup, episode);
+            }
+            double increment = episode == null ? 0.0D
+                    : episode.contact(attacker.getUUID(), victim.getUUID(), result.shock() / 12.0D * configured, now);
+            if (increment > 0.0D) {
+                BattleMechanicsManager.applyShock(level, victimGroup,
+                        "charge:" + runtime.session.id() + ":" + victimGroup + ":" + episode.increments(), increment);
+                // A successful impact breaks the struck regiment's order in proportion.
+                BattleMechanicsManager.disruptCohesion(victimGroup, Math.min(0.35D, result.shock() / 40.0D)
+                        * Math.min(1.0D, increment / Math.max(0.5D, episode.budget())));
+            }
         }
         if (runtime != null && runtime.contactMomentum.size() == 1 && runtime.session.impacts() == 1) {
             // First regimental contact: a braced front strips the charge's remaining momentum.

@@ -47,10 +47,8 @@ public final class CavalryCombatManager {
     private static final UUID MOUNT_HEALTH_ID = UUID.fromString("a7d39069-9e55-4ae3-a511-d36715156c92");
     private static final double MOUNT_HEALTH_BONUS = 0.75D;
     private static final double MAX_MOUNTED_SPEED_MULTIPLIER = 1.25D;
-    // Concurrent: damage events can fire inside worker-thread entity ticks. Morale effects are
-    // replayed on the server thread by BattleMechanicsManager.applyShock.
+    // Concurrent: damage events can fire inside worker-thread entity ticks.
     private static final Map<UUID, RiderState> RIDERS = new ConcurrentHashMap<>();
-    private static final Map<UUID, Long> LAST_PRESSURE = new ConcurrentHashMap<>();
 
     private CavalryCombatManager() { }
 
@@ -92,10 +90,6 @@ public final class CavalryCombatManager {
         }
         for (UUID id : List.copyOf(RIDERS.keySet())) {
             if (!seen.contains(id)) removeMountModifiers(RIDERS.remove(id).mount);
-        }
-        long now = server.overworld().getGameTime();
-        if (now % 200 == 0) {
-            LAST_PRESSURE.values().removeIf(tick -> now - tick > 200);
         }
     }
 
@@ -197,25 +191,9 @@ public final class CavalryCombatManager {
         return quality;
     }
 
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onDamage(LivingDamageEvent event) {
-        if (!(event.getEntity().level() instanceof ServerLevel level) || event.getAmount() <= 0.0F
-                || !(event.getSource().getEntity() instanceof AbstractRecruitEntity rider)
-                || event.getSource().getDirectEntity() != rider || !isMounted(rider)
-                || RoutedGroupManager.isRouting(rider) || !(event.getEntity() instanceof AbstractRecruitEntity victim)
-                || !validFootEnemy(rider, victim) || victim.getGroup() == null
-                || rider.distanceToSqr(victim) > 36.0D) return;
-        UUID group = victim.getGroup();
-        long now = level.getGameTime();
-        boolean ranged = victim instanceof IRangedRecruit;
-        if (now - LAST_PRESSURE.getOrDefault(group, Long.MIN_VALUE / 4) >= 20) {
-            LAST_PRESSURE.put(group, now);
-            double pressure = ranged ? RTSServerConfig.CAVALRY_RANGED_PRESSURE.get() : RTSServerConfig.CAVALRY_MELEE_PRESSURE.get();
-            // Grouped, once per second per defending regiment, through the shared shock ledger.
-            BattleMechanicsManager.applyShock(level, group, "cavalry-pressure:" + (now / 20L), pressure);
-        }
-        // Contact shock is resolved once per charge by ChargeManager.resolveContact.
-    }
+    // 0.27.0: the recurring cavalry melee/ranged pressure writer was removed. Mounted threat
+    // is one input of BattleMechanicsManager's unified contextual pressure sampler, and charge
+    // contact shock is resolved once per contact episode by ChargeManager.
 
     private static boolean validFootEnemy(AbstractRecruitEntity rider, AbstractRecruitEntity victim) {
         return rider != victim && victim.isAlive() && !victim.isRemoved() && victim.getVehicle() == null
@@ -265,7 +243,6 @@ public final class CavalryCombatManager {
     public static void onStop(ServerStoppedEvent event) {
         for (RiderState state : RIDERS.values()) removeMountModifiers(state.mount);
         RIDERS.clear();
-        LAST_PRESSURE.clear();
     }
 
     private static final class RiderState {

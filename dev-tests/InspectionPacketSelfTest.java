@@ -142,7 +142,7 @@ public final class InspectionPacketSelfTest {
 
     private static GroupBattleSnapshot snapshot(GroupBattleSnapshot.OfficerView officer, float experience) {
         return new GroupBattleSnapshot(10, 10, false, 70.0F, 0, 0.9F, 20.0F, -1.0F, 0.0F, Map.of(), 10.0F, 40.0F,
-                0.25F, Encumbrance.LIGHT, 8.0F, experience, 0, 0, 0, officer);
+                0.25F, Encumbrance.LIGHT, 8.0F, experience, 0, 0, 0, 1, 0, officer);
     }
 
     private static void check(boolean condition, String message) {

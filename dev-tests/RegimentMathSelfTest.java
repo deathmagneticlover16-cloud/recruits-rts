@@ -4,6 +4,7 @@ import ee.lastpagans.recruitsrtscamera.regiment.CapabilityMath;
 import ee.lastpagans.recruitsrtscamera.regiment.CapabilityValue;
 import ee.lastpagans.recruitsrtscamera.regiment.ChargeImpact;
 import ee.lastpagans.recruitsrtscamera.regiment.ChargeSession;
+import ee.lastpagans.recruitsrtscamera.regiment.ChargeContactEpisode;
 import ee.lastpagans.recruitsrtscamera.regiment.CohesionMath;
 import ee.lastpagans.recruitsrtscamera.regiment.Encumbrance;
 import ee.lastpagans.recruitsrtscamera.regiment.MoraleMath;
@@ -150,8 +151,19 @@ public final class RegimentMathSelfTest {
         truth(now <= ChargeSession.MAX_PREPARATION_TICKS + 5, "never trapped in endless preparation");
 
         UUID victim = UUID.randomUUID();
-        truth(good.claimShock(victim), "first contact earns grouped shock");
-        truth(!good.claimShock(victim), "same victim regiment cannot be shocked twice per session");
+        ChargeContactEpisode lone = new ChargeContactEpisode(0, 40, 40);
+        double loneShock = lone.contact(UUID.randomUUID(), victim, 20.0, 1);
+        truth(loneShock < 20.0 * 0.15, "a lone rider cannot produce a regiment-scale shock");
+        ChargeContactEpisode full = new ChargeContactEpisode(0, 40, 40);
+        double sum = 0;
+        for (int i = 0; i < 40; i++) sum += full.contact(UUID.randomUUID(), UUID.randomUUID(), 20.0, 5);
+        truth(sum > 19.0 && sum <= 20.0001, "a full regimental impact reaches, but never exceeds, one budget");
+        UUID same = UUID.randomUUID();
+        ChargeContactEpisode farm = new ChargeContactEpisode(0, 40, 40);
+        double farmed = 0;
+        for (int i = 0; i < 100; i++) farmed += farm.contact(same, victim, 20.0, i % 50);
+        truth(farmed < 20.0 * 0.15, "one striker repeating blows cannot farm shock");
+        eq(full.contact(UUID.randomUUID(), victim, 20.0, ChargeContactEpisode.WINDOW_TICKS + 10), 0.0, "the episode closes");
         double first = good.consumeImpact();
         double second = good.consumeImpact();
         truth(second < first, "every impact spends part of the finite budget");
@@ -216,11 +228,11 @@ public final class RegimentMathSelfTest {
     }
 
     private static void morale() {
-        eq(MoraleMath.next(MoraleMath.State.STEADY, 24, false), MoraleMath.State.WAVERING, "wavers below threshold");
-        eq(MoraleMath.next(MoraleMath.State.WAVERING, 28, false), MoraleMath.State.WAVERING, "hysteresis keeps wavering");
-        eq(MoraleMath.next(MoraleMath.State.WAVERING, 33, false), MoraleMath.State.STEADY, "recovers above exit threshold");
-        eq(MoraleMath.next(MoraleMath.State.STEADY, 6, true), MoraleMath.State.ROUTED, "archers caught in melee break sooner");
-        eq(MoraleMath.next(MoraleMath.State.STEADY, 30, false), MoraleMath.State.STEADY, "a regiment can break with most men alive only under real pressure");
+        eq(MoraleMath.next(MoraleMath.State.STEADY, 44, false), MoraleMath.State.WAVERING, "wavers below threshold");
+        eq(MoraleMath.next(MoraleMath.State.WAVERING, 50, false), MoraleMath.State.WAVERING, "hysteresis keeps wavering");
+        eq(MoraleMath.next(MoraleMath.State.WAVERING, 56, false), MoraleMath.State.STEADY, "recovers above exit threshold");
+        eq(MoraleMath.next(MoraleMath.State.STEADY, 25, true), MoraleMath.State.ROUTED, "archers caught in melee break sooner");
+        eq(MoraleMath.next(MoraleMath.State.STEADY, 25, false), MoraleMath.State.WAVERING, "free troops at 25 waver, not rout");
 
         truth(MoraleMath.resolvedShock(10, 20) < MoraleMath.resolvedShock(10, 80), "high resolve feels less (shock is negative)");
         truth(MoraleMath.contagion(100, true, false, 0.3) == 0, "a distant rout causes no panic");
@@ -236,9 +248,9 @@ public final class RegimentMathSelfTest {
         double total = a;
         for (int i = 0; i < 100; i++) total += ledger.admit("loss:" + i, 5, 2);
         truth(total < 200, "accumulated shocks are damped inside a window");
-        truth(ledger.admit("death:1", 5, 1000) > 0, "the window expires");
-        eq(MoraleMath.casualtyShock(0, 50), 0.0, "no losses, no shock");
-        truth(MoraleMath.casualtyShock(1, 100) < 1, "one dead soldier does not collapse a regiment");
+        truth(ledger.admit("death:1", 5, MoraleMath.ShockLedger.DEDUPE_TICKS + 10) > 0, "the dedupe window expires");
+        eq(MoraleMath.casualtyCurve(0), 0.0, "no losses, no shock");
+        truth(MoraleMath.casualtyIncrement(0, 1, 100) < 1.5, "one dead soldier does not collapse a regiment");
     }
 
     private static void orders() {

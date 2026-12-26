@@ -165,7 +165,7 @@ public final class TroopStatService {
         return updated;
     }
 
-    /** Training changed (passive drill): refresh the cached sample. */
+    /** Training changed (drill or an administrator edit): refresh the cached sample once. */
     public static void trainingChanged(AbstractRecruitEntity recruit, double[] training) {
         LiveState state = LIVE.get(recruit.getUUID());
         if (state == null || state.stats == SoldierStats.EMPTY) return;
@@ -229,10 +229,14 @@ public final class TroopStatService {
             AttributeModifier tired = own == null ? null : own.getModifier(RTSModifierIds.EXHAUSTION_SPEED);
             if (tired != null) exhaustionLoss = (carrierBase - encumbranceLoss) * Math.max(0.0D, -tired.getAmount());
         }
+        boolean charge = chargeWeapon(weapon);
+        // Temporary command term: only from this regiment's present, eligible assigned officer.
+        java.util.Map<Capability, Double> command = ee.lastpagans.recruitsrtscamera.battle.OfficerService
+                .commandContribution(recruit, new ee.lastpagans.recruitsrtscamera.regiment.CommandMath.Role(mounted, ranged, charge));
         return CapabilityMath.evaluate(new CapabilityMath.SoldierInputs(
                 mounted, ranged, heavyRanged, recruit.getArmorValue(), toughness, shield,
-                chargeWeapon(weapon), fatigue, training, carrierBase, encumbranceLoss, exhaustionLoss,
-                FOOT_REFERENCE_SPEED));
+                charge, fatigue, training, carrierBase, encumbranceLoss, exhaustionLoss,
+                FOOT_REFERENCE_SPEED), command);
     }
 
     private static boolean chargeWeapon(ItemStack weapon) {

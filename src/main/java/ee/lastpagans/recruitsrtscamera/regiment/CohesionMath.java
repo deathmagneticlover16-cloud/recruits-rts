@@ -76,16 +76,25 @@ public final class CohesionMath {
             return new Sample(1.0D, 1.0D, 0.0D);
         }
 
-        double errorTerm = 0.0D;
-        if (slotX != null && slotZ != null && slotX.length >= n && slotZ.length >= n) {
+        // Slot error where a member has a slot reference (NaN = none), body spread for the rest:
+        // partial references are kept instead of discarding every slot when one is missing.
+        double slotError = 0.0D;
+        int slotted = 0;
+        boolean haveSlots = slotX != null && slotZ != null && slotX.length >= n && slotZ.length >= n;
+        if (haveSlots) {
             for (int i = 0; i < n; i++) {
+                if (!Double.isFinite(slotX[i]) || !Double.isFinite(slotZ[i])) continue;
                 double d = Math.hypot(x[i] - slotX[i], z[i] - slotZ[i]);
                 if (members != null) members.deviation[i] = d;
                 // Linear inside tolerance, saturating at 1 well outside it: one man stuck on a
                 // fence costs that one man, never the regiment.
-                errorTerm += Math.min(1.0D, Math.max(0.0D, (d - 0.5D * tolerance) / (2.5D * tolerance)));
+                slotError += Math.min(1.0D, Math.max(0.0D, (d - 0.5D * tolerance) / (2.5D * tolerance)));
+                slotted++;
             }
-            errorTerm /= n;
+        }
+        double errorTerm;
+        if (slotted == n) {
+            errorTerm = slotError / n;
         } else {
             double cx = 0.0D, cz = 0.0D;
             for (int i = 0; i < n; i++) { cx += x[i]; cz += z[i]; }
@@ -94,7 +103,9 @@ public final class CohesionMath {
             double spread = 0.0D;
             for (int i = 0; i < n; i++) spread += Math.hypot(x[i] - cx, z[i] - cz);
             spread /= n;
-            errorTerm = CapabilityMath.clamp01((spread - expected) / (expected * 1.5D));
+            double spreadError = CapabilityMath.clamp01((spread - expected) / (expected * 1.5D));
+            errorTerm = slotted == 0 ? spreadError
+                    : (slotError + spreadError * (n - slotted)) / n;
         }
 
         double isolated = isolatedFraction(x, z, n, Math.max(3.0D * space, tolerance * 1.5D),

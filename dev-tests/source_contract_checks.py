@@ -460,12 +460,13 @@ require(charge_manager, "runtime.session.phase() != ChargeSession.Phase.ACCELERA
         "charge speed must apply only while accelerating, never after contact")
 require(charge_manager, "TacticalCombatManager.rearImpact(attacker, victim) || sideImpact(attacker, victim)",
         "flank and rear contacts must count as unbraced for every charge")
-require(charge_manager, "runtime.session.claimShock(victimGroup)",
-        "a charge shocks each victim regiment at most once")
+require(charge_manager, "ChargeContactEpisode",
+        "charge shock must aggregate one bounded contact episode per defending regiment")
+forbid(charge_manager, "claimShock", "first-contact charge shock claims were replaced by contact episodes")
 require(attack, "FormationRuntime.retargetFormationImmediately",
         "attack approaches must replace an obsolete route while preserving formation slots")
-require(attack, "if (state.approachKind != ApproachKind.DIRECT)",
-        "infantry and cavalry must release from approach formation when melee contact begins")
+require(attack, "frontageEligible(state.sourceGroupId, attackers)",
+        "infantry contact must use combat frontage instead of a blanket formation release")
 require(mode_packet, "FormationStateSyncPacket.forPlayer(sender)",
         "entering RTS mode must restore saved loose-spacing state")
 require(attack_packet, "ChargeManager.start(", "charge orders must open a charge session")
@@ -530,7 +531,7 @@ require(formation, "if (slotError > cohesionDistance * cohesionDistance) laggard
         "terrain elevation differences must not count as formation insubordination")
 require(formation, "elevations.get((elevations.size() - 1) / 2)",
         "new routes must start on an occupied median elevation rather than averaged air")
-require(formation, "!TacticalCombatManager.ownsControlledTarget(recruit) && recruit.getTarget() != null",
+require(formation, "(frontage || !TacticalCombatManager.ownsControlledTarget(recruit))",
         "formation members must reject unmanaged targets while retaining leased Fire At Will targets")
 require(cavalry_combat, "MOUNT_HEALTH_BONUS = 0.75D", "managed recruited mounts need extra health")
 require(rumble, "riders * speed * emphasis / 15.0D", "rumble gain must use the reduced riders x speed scale")
@@ -640,10 +641,12 @@ require(cavalry_combat, "RecruitSpatialIndex.within", "cavalry impact scans must
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/combat/ProjectileAwarenessManager.java"),
         "RecruitSpatialIndex.within", "projectile corridors must use the shared grid")
 require(battle, "FATIGUE_GAIN_SCALE = 1.0D / 2.3D", "battle fatigue growth must be 2.3x slower")
-require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleMath.java"), "ROUT = 4.0F",
-        "ordinary rout susceptibility must stay at 4")
-require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleMath.java"), "ROUT_RANGED_IN_MELEE = 8.0F",
-        "archer-heavy groups caught in melee must retain their stronger rout vulnerability")
+morale_math = source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleMath.java")
+require(morale_math, "WAVER_ENTER = 45.0F", "wavering begins below 45")
+require(morale_math, "WAVER_EXIT = 55.0F", "wavering ends above 55 (hysteresis)")
+require(morale_math, "ROUT = 20.0F", "ordinary rout threshold is 20")
+require(morale_math, "ROUT_TRAPPED_MISSILE = 30.0F", "missile troops trapped in melee rout below 30")
+require(morale_math, "RALLY_FLOOR = ROUT + 5.0F", "the rally floor is rout + 5; the old 36 floor is gone")
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/MoraleShockService.java"), ".admit(key, rawShock, now)", "every morale shock must pass the shared ledger")
 require(battle, "SHOCKS.submit(", "applyShock must go through the shock service")
 require(battle, "TacticalCombatManager.ranged(recruit)",
@@ -824,7 +827,7 @@ require(cavalry_combat, "equippedMeleeDamage", "cavalry impact must include its 
 require(cavalry_combat, "state.lastSpeed", "cavalry impact must scale from measured travel speed")
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/ChargeSession.java"), "genuineAdvance", "charge momentum must come only from a measured genuine advance")
 require(stat_service, "movementPenalty /= 1.75D", "mounted carried weight impact must be 1.75x lower")
-require(network, 'PROTOCOL = "rts-camera-169"', "individual inspection exchange and officer identity require protocol 169")
+require(network, 'PROTOCOL = "rts-camera-170"', "command term, drill activity and drill requests require protocol 170")
 require(pathfinder, "supportedRiseAhead", "mounted movement needs an early collision-backed rise probe")
 require(steering, "Math.max(current.y, 0.52D)",
         "local mounted steering must actively lift over a verified one-block rise")
@@ -956,7 +959,7 @@ require(morale_registry, "stack.is(RTSTags.MORALE_ITEMS)",
 require(aura_renderer, "TRIANGLE_FAN", "hovered morale auras need a translucent filled blue circle")
 require(aura_renderer, "MOTION_BLOCKING_NO_LEAVES", "morale auras must follow terrain instead of being buried")
 require(controller, "hoveredAuraEntity instanceof CommanderEntity",
-        "hovered recruit commanders must expose their morale radius")
+        "hovered officers must expose their command range")
 require(controller, "MC.player.getUUID().equals(commander.getOwnerUUID())",
         "Commander hover ownership must use synchronized UUIDs, not client entity identity")
 require(controller,
@@ -1227,9 +1230,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.26.0-server.1", "semantic version must be updated")
-require(controller, "0.26.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.26.0-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.27.0-server.1", "semantic version must be updated")
+require(controller, "0.27.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.27.0-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1295,4 +1298,29 @@ require(source("src/main/java/ee/lastpagans/recruitsrtscamera/troops/TroopStatSe
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/BattleMechanicsManager.java"),
         "DEFAULT_SPACING, activity, geometry);", "per-member cohesion must come from the same sampling pass")
 
-print("0.26.0-server.1 source contracts passed")
+# Decisive battles and officer training (0.27.0).
+battle_mgr = source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/BattleMechanicsManager.java")
+forbid(battle_mgr, "applyCommanderAura", "the commander morale aura is deleted")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/RecruitMoraleAuthorityMixin.java"),
+        "MoraleAuthority.blocksNative", "native morale recovery must be gated by one authority")
+require(battle_mgr, "MoraleRecovery.recovery(", "field and rest recovery must use the bounded recovery policy")
+require(battle_mgr, "record.recordLoss(", "casualty shock only from verified deaths in the persisted ledger")
+forbid(source("src/main/java/ee/lastpagans/recruitsrtscamera/combat/CavalryCombatManager.java"), "CAVALRY_PRESSURE",
+       "cavalry pressure is folded into the one pressure sampler")
+forbid(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/ChargeImpact.java"), "0.5D * CapabilityMath.clamp01(a.exhaustion()",
+       "charge power must not count exhaustion twice")
+officer_service = source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/OfficerService.java")
+forbid(officer_service, "PASSIVE_TRAIN", "no passive officer training")
+require(officer_service, "commandContribution(", "officer command term is computed live, never stored")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/DrillService.java"), "TrainingGroundIntegration.reserve(",
+        "drill must reserve provider capacity when a provider exists")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/config/RTSServerConfig.java"), 'define("allowFieldDrill", false)',
+        "field drill is disabled by default")
+admin = source("src/main/java/ee/lastpagans/recruitsrtscamera/server/TrainingAdminCommand.java")
+require(admin, "source.hasPermission(3)", "training admin commands require permission level 3")
+require(admin, "LOGGER.info", "training admin commands are logged")
+labels = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/InspectionLabelRenderer.java")
+forbid(labels, "textBackgroundSeeThrough", "overhead labels have no plates or backgrounds")
+forbid(labels, "textures/gui/inspection", "overhead labels use vanilla icons only")
+require(labels, "case MORALE -> null", "morale labels are text only")
+print("0.27.0-server.1 source contracts passed")

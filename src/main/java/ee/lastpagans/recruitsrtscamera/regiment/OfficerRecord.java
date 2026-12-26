@@ -23,6 +23,8 @@ public final class OfficerRecord {
     private double pendingMinutes;
     private long summarySequence;
     private long lastAwardedBattle = Long.MIN_VALUE;
+    /** Set by an administrator expertise override: such an officer never offers service summaries. */
+    private boolean adminOverride;
 
     public TrainingMath.Expertise expertise() { return expertise; }
     public String originReceipt() { return originReceipt; }
@@ -31,6 +33,30 @@ public final class OfficerRecord {
     public long summarySequence() { return summarySequence; }
     public long lastAwardedBattle() { return lastAwardedBattle; }
     public Map<MilitaryDomain, Double> pendingGain() { return Map.copyOf(pendingGain); }
+    public boolean adminOverride() { return adminOverride; }
+
+    /**
+     * Administrator override of one domain. Marked, never counted as earned service and never
+     * offered to the provider: debug edits can not become dynastic knowledge.
+     */
+    public void override(MilitaryDomain domain, double value) {
+        if (domain == null || !Double.isFinite(value)) return;
+        expertise = expertise.with(domain, value);
+        adminOverride = true;
+        pendingGain.clear();
+        pendingMinutes = 0.0D;
+    }
+
+    /** Administrator reset to ordinary expertise. The override mark stays (nothing is laundered). */
+    public void resetExpertise() {
+        boolean marked = adminOverride || !pendingGain.isEmpty();
+        expertise = TrainingMath.Expertise.ordinary();
+        pendingGain.clear();
+        pendingMinutes = 0.0D;
+        adminOverride = marked || adminOverride;
+    }
+
+    public void restoreOverride(boolean marked) { adminOverride = marked; }
 
     public void restore(TrainingMath.Expertise expertise, String receipt, long revision,
                         double pendingMinutes, long sequence, long lastBattle, Map<MilitaryDomain, Double> gain) {

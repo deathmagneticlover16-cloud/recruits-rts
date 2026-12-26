@@ -7,6 +7,10 @@ public final class CommanderUiElementIds {
     public static final String MAIN_UNIT_CARDS = "main.unit_cards";
     public static final String UNIT_CARD = "unit.card";
     public static final String HOVER_STATS_PANEL = "hover.stats_panel";
+    public static final String HOVER_DRILL_STATUS = "hover.drill.status";
+    public static final String HOVER_DRILL_START = "hover.drill.start";
+    public static final String HOVER_DRILL_REST = "hover.drill.rest";
+    public static final String HOVER_DRILL_STOP = "hover.drill.stop";
     public static final String HOVER_GROUP_TITLE = "hover.group_title";
     public static final String STAT_ENCUMBRANCE = "stat.encumbrance";
     public static final String STAT_FOOD_SUPPLY = "stat.food_supply";

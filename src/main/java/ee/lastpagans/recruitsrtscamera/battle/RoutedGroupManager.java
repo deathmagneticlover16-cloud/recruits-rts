@@ -50,7 +50,16 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Routed groups retreat, then either rally under friendly numerical support or desert.
+ * The single escape authority: routed groups (and ordered withdrawals) retreat, then either
+ * rally under friendly numerical support or desert.
+ *
+ * <p>On rout every order, charge, target lease, cavalry run and volley is cancelled and the
+ * formation released. Each man flees individually: the regiment's outward heading blended with
+ * his own way away from the nearest local threat. Safety is judged for the group as a whole
+ * (survivors, threats near the body, pursuit, recent damage) over a continuous safe window with
+ * hysteresis. The rally centre is the survivor nearest the body's median, pushed away from any
+ * enemy line; the rally finishes when a sufficient body has formed (not every last man), and
+ * command returns in Hold facing back toward the danger.</p>
  *
  * <p>Threading: all routing state ({@link #ACTIVE}, {@link RTSRoutingSavedData}, escape goals)
  * is owned by the server thread. Living ticks, deaths and unloads that a performance mod fires
@@ -64,6 +73,19 @@ public final class RoutedGroupManager {
     private static final String KEY = "RecruitsRTSCameraRout";
     private static final double ESCAPE_SPEED = 1.0D;
     private static final int ESCAPE_REPATH_TICKS = 10;
+    /** A threat inside this radius of the body resets the safe window. */
+    private static final double DANGER_RADIUS = 24.0D;
+    /** No threat may be inside this radius for the safe window to grow (24..32 holds it: hysteresis). */
+    private static final double SAFE_RADIUS = 32.0D;
+    private static final double MIN_ESCAPE_DISTANCE = 24.0D;
+    private static final long RECENT_DAMAGE_TICKS = 100L;
+    /** Share of loaded rallying men that must stand in their places for the rally to finish. */
+    private static final double RALLY_ASSEMBLED_SHARE = 0.70D;
+    private static final int RALLY_TIMEOUT_TICKS = 20 * 30;
+    private static final double RALLY_TIMEOUT_SHARE = 0.50D;
+    private static final double LOCAL_FLEE_RADIUS = 16.0D;
+    /** Continuous verified-safe seconds per routing group (runtime; rebuilt after restart). */
+    private static final Map<UUID, Double> SAFE_SECONDS = new ConcurrentHashMap<>();
     /** Written only on the server thread; concurrent so worker-thread reads stay consistent. */
     private static final Map<UUID, EscapeGoal> ACTIVE = new ConcurrentHashMap<>();
     /** Recruits whose off-thread living tick already queued one server-thread enforcement. */
@@ -137,9 +159,16 @@ public final class RoutedGroupManager {
         ChargeManager.end(groupId, ee.lastpagans.recruitsrtscamera.regiment.ChargeSession.EndReason.ROUTED, level.getGameTime());
         RTSMovementBoostManager.cancelForcedOrders(List.of(groupId));
         RTSGroupAttackManager.cancel(List.of(groupId));
+        ee.lastpagans.recruitsrtscamera.combat.TacticalCombatManager.cancelGroup(groupId);
+        ee.lastpagans.recruitsrtscamera.combat.CavalryTacticalController.cancelGroup(groupId);
+        DrillService.stop(groupId, ee.lastpagans.recruitsrtscamera.regiment.DrillStatus.ROUTED, true);
+        SAFE_SECONDS.remove(groupId);
         FormationRuntime.haltFormation(groupId);
         CustomFormationExecutor.releaseForAttack(groupId, loaded);
-        for (AbstractRecruitEntity recruit : loaded) enforce(recruit);
+        for (AbstractRecruitEntity recruit : loaded) {
+            ThrowableWeaponManager.cancel(recruit);
+            enforce(recruit);
+        }
 
         // Keep native bookkeeping while the retreat is visible. Command resolution is already
         // blocked by RTSRoutingSavedData, so deleting the group here only made its Commander
@@ -272,7 +301,7 @@ public final class RoutedGroupManager {
     public static void onLevelTick(TickEvent.LevelTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.level instanceof ServerLevel level)
                 || level.getGameTime() % 20 != 0) return;
-        Map<UUID, List<AbstractRecruitEntity>> escaped = new HashMap<>();
+        Map<UUID, List<AbstractRecruitEntity>> fleeing = new HashMap<>();
         Map<UUID, List<AbstractRecruitEntity>> assembling = new HashMap<>();
         // Server thread (LevelTickEvent). ACTIVE is mutated only here or by work drained from
         // ServerThreadGate before this point, so the snapshot cannot be torn.
@@ -280,29 +309,76 @@ public final class RoutedGroupManager {
             AbstractRecruitEntity recruit = goal.recruit;
             if (recruit.level() != level || !recruit.isAlive() || recruit.isRemoved()) continue;
             CompoundTag rout = recruit.getPersistentData().getCompound(KEY);
-            if (rout.hasUUID("group") && rout.getBoolean("rallying")) {
-                assembling.computeIfAbsent(rout.getUUID("group"), ignored -> new ArrayList<>()).add(recruit);
-                continue;
-            }
-            if (!rout.hasUUID("group") || rout.getInt("ticks") < 80) continue;
-            Entity mover = controlled(recruit);
-            if (Math.hypot(mover.getX() - rout.getDouble("x"), mover.getZ() - rout.getDouble("z")) < 30.0D) continue;
-            boolean safe = true;
-            for (LivingEntity threat : level.getEntitiesOfClass(LivingEntity.class,
-                    mover.getBoundingBox().inflate(56.0D, 24.0D, 56.0D))) {
-                if (isThreat(recruit, threat)
-                        && (threat.distanceToSqr(mover) < 900.0D || threat.hasLineOfSight(recruit))) {
-                    safe = false;
-                    break;
-                }
-            }
-            if (safe) escaped.computeIfAbsent(rout.getUUID("group"), ignored -> new ArrayList<>()).add(recruit);
+            if (!rout.hasUUID("group")) continue;
+            (rout.getBoolean("rallying") ? assembling : fleeing)
+                    .computeIfAbsent(rout.getUUID("group"), ignored -> new ArrayList<>()).add(recruit);
         }
-        for (var entry : escaped.entrySet()) {
-            if (isVoluntary(entry.getKey()) || numbersSupportRally(level, entry.getValue())) startRally(level, entry.getKey());
-            else removeEscaped(level, entry.getKey(), entry.getValue());
+        for (var entry : fleeing.entrySet()) {
+            UUID groupId = entry.getKey();
+            List<AbstractRecruitEntity> survivors = entry.getValue();
+            if (assembling.containsKey(groupId)) continue;
+            Safety safety = groupSafety(level, survivors);
+            double window = SAFE_SECONDS.getOrDefault(groupId, 0.0D);
+            if (safety == Safety.DANGER) window = 0.0D;
+            else if (safety == Safety.SAFE) window += 1.0D;
+            SAFE_SECONDS.put(groupId, window);
+            if (window < ee.lastpagans.recruitsrtscamera.config.RTSServerConfig.RALLY_SAFE_SECONDS.get()) continue;
+            SAFE_SECONDS.remove(groupId);
+            if (isVoluntary(groupId) || numbersSupportRally(level, survivors)) startRally(level, groupId);
+            else removeEscaped(level, groupId, survivors);
         }
         for (var entry : assembling.entrySet()) finishRallyIfReady(level, entry.getKey(), entry.getValue());
+        SAFE_SECONDS.keySet().removeIf(id -> !fleeing.containsKey(id) && !RTSRoutingSavedData.get(level).containsGroup(id));
+    }
+
+    private enum Safety { DANGER, HOLD, SAFE }
+
+    /**
+     * Group-level safety: the body has run far enough, nothing hostile is near it, nothing is
+     * pursuing it and nobody was hurt recently. A threat between {@value #DANGER_RADIUS} and
+     * {@value #SAFE_RADIUS} blocks holds the window (hysteresis) instead of resetting it.
+     */
+    private static Safety groupSafety(ServerLevel level, List<AbstractRecruitEntity> survivors) {
+        if (survivors.isEmpty()) return Safety.HOLD;
+        long now = level.getGameTime();
+        double minX = Double.MAX_VALUE, minZ = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, maxZ = -Double.MAX_VALUE;
+        double y = 0.0D, travelled = 0.0D;
+        int young = 0;
+        for (AbstractRecruitEntity recruit : survivors) {
+            Entity mover = controlled(recruit);
+            minX = Math.min(minX, mover.getX()); maxX = Math.max(maxX, mover.getX());
+            minZ = Math.min(minZ, mover.getZ()); maxZ = Math.max(maxZ, mover.getZ());
+            y += mover.getY();
+            CompoundTag rout = recruit.getPersistentData().getCompound(KEY);
+            travelled += Math.hypot(mover.getX() - rout.getDouble("x"), mover.getZ() - rout.getDouble("z"));
+            if (rout.getInt("ticks") < 80) young++;
+            if (recruit.getLastHurtByMob() != null && now - recruit.getLastHurtByMobTimestamp() < RECENT_DAMAGE_TICKS
+                    && recruit.tickCount - recruit.getLastHurtByMobTimestamp() < RECENT_DAMAGE_TICKS) return Safety.DANGER;
+        }
+        if (young * 2 > survivors.size()) return Safety.HOLD;
+        if (travelled / survivors.size() < MIN_ESCAPE_DISTANCE) return Safety.HOLD;
+        y /= survivors.size();
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(minX - SAFE_RADIUS, y - 16.0D, minZ - SAFE_RADIUS,
+                maxX + SAFE_RADIUS, y + 16.0D, maxZ + SAFE_RADIUS);
+        if (box.getXsize() > 192.0D || box.getZsize() > 192.0D) {
+            Vec3 c = new Vec3((minX + maxX) * 0.5D, y, (minZ + maxZ) * 0.5D);
+            box = new net.minecraft.world.phys.AABB(c, c).inflate(96.0D, 16.0D, 96.0D);
+        }
+        AbstractRecruitEntity sample = survivors.get(0);
+        Safety result = Safety.SAFE;
+        int checked = 0;
+        for (LivingEntity threat : level.getEntitiesOfClass(LivingEntity.class, box)) {
+            if (checked++ > 256) break;
+            if (!isThreat(sample, threat)) continue;
+            if (threat instanceof Mob mob && mob.getTarget() instanceof AbstractRecruitEntity hunted && survivors.contains(hunted)) {
+                return Safety.DANGER; // pursuit
+            }
+            double nearest = Double.MAX_VALUE;
+            for (AbstractRecruitEntity recruit : survivors) nearest = Math.min(nearest, controlled(recruit).distanceToSqr(threat));
+            if (nearest < DANGER_RADIUS * DANGER_RADIUS) return Safety.DANGER;
+            if (nearest < SAFE_RADIUS * SAFE_RADIUS) result = Safety.HOLD;
+        }
+        return result;
     }
 
     private static boolean numbersSupportRally(ServerLevel level, List<AbstractRecruitEntity> survivors) {
@@ -329,24 +405,67 @@ public final class RoutedGroupManager {
                     return tag.hasUUID("group") && groupId.equals(tag.getUUID("group"));
                 }).sorted((a, b) -> a.getUUID().compareTo(b.getUUID())).toList();
         if (members.isEmpty()) return;
-        Vec3 center = Vec3.ZERO;
-        for (AbstractRecruitEntity member : members) center = center.add(controlled(member).position());
-        center = center.scale(1.0D / members.size());
+        RTSRoutingSavedData.Rout record = RTSRoutingSavedData.get(level).group(groupId);
+        Vec3 escape = record == null || record.direction.lengthSqr() < 1.0E-6D ? new Vec3(1.0D, 0.0D, 0.0D)
+                : horizontal(record.direction).normalize();
+        Vec3 center = rallyCenter(level, members, escape);
         RTSRoutingSavedData.get(level).beginRally(groupId, center, level.getGameTime());
+        // The line faces back toward the danger (against the escape heading); rear ranks stand
+        // further from it.
+        Vec3 right = new Vec3(-escape.z, 0.0D, escape.x);
         int columns = Math.max(1, (int) Math.ceil(members.size() / 3.0D));
         for (int i = 0; i < members.size(); i++) {
             AbstractRecruitEntity recruit = members.get(i);
             int rank = i / columns;
             int column = i % columns;
-            Vec3 slot = center.add((column - (columns - 1) * 0.5D) * 1.35D, 0.0D, rank * 1.35D);
+            Vec3 slot = center.add(right.scale((column - (columns - 1) * 0.5D) * 1.35D)).add(escape.scale(rank * 1.35D));
             CompoundTag tag = recruit.getPersistentData().getCompound(KEY);
             tag.putBoolean("rallying", true);
             tag.putDouble("sx", slot.x);
             tag.putDouble("sy", slot.y);
             tag.putDouble("sz", slot.z);
+            tag.putDouble("fx", -escape.x);
+            tag.putDouble("fz", -escape.z);
             tag.putInt("rallyTicks", 0);
             prepareRallyMember(recruit, groupId);
         }
+    }
+
+    /**
+     * The survivor nearest the body's (component-wise) median, so one far straggler cannot drag
+     * the rally point. If a threat is near it, the point is pushed further along the escape
+     * heading, never back into the enemy line.
+     */
+    static Vec3 rallyCenter(ServerLevel level, List<AbstractRecruitEntity> members, Vec3 escape) {
+        double[] xs = new double[members.size()], zs = new double[members.size()];
+        for (int i = 0; i < members.size(); i++) {
+            Entity mover = controlled(members.get(i));
+            xs[i] = mover.getX();
+            zs[i] = mover.getZ();
+        }
+        java.util.Arrays.sort(xs);
+        java.util.Arrays.sort(zs);
+        double mx = xs[xs.length / 2], mz = zs[zs.length / 2];
+        Entity best = controlled(members.get(0));
+        double bestDistance = Double.MAX_VALUE;
+        for (AbstractRecruitEntity member : members) {
+            Entity mover = controlled(member);
+            double d = Math.hypot(mover.getX() - mx, mover.getZ() - mz);
+            if (d < bestDistance) { bestDistance = d; best = mover; }
+        }
+        Vec3 center = best.position();
+        AbstractRecruitEntity sample = members.get(0);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            LivingEntity threat = null;
+            for (LivingEntity other : level.getEntitiesOfClass(LivingEntity.class,
+                    new net.minecraft.world.phys.AABB(center, center).inflate(SAFE_RADIUS, 12.0D, SAFE_RADIUS))) {
+                if (isThreat(sample, other)) { threat = other; break; }
+            }
+            if (threat == null) break;
+            center = center.add(escape.scale(12.0D));
+        }
+        BlockPos surface = FormationUtils.getPositionOrSurface(level, BlockPos.containing(center));
+        return new Vec3(center.x, surface.getY(), center.z);
     }
 
     private static void prepareRallyMember(AbstractRecruitEntity recruit, UUID groupId) {
@@ -362,16 +481,17 @@ public final class RoutedGroupManager {
                                            List<AbstractRecruitEntity> members) {
         RTSRoutingSavedData.Rout record = RTSRoutingSavedData.get(level).group(groupId);
         if (record == null || !record.rallying || members.isEmpty()) return;
-        if (members.size() < record.members().size()) return;
-        boolean assembled = true;
+        // Finish when a sufficient body has formed, not when every last man has: stragglers
+        // simply walk to their places under the restored Hold.
+        int inPlace = 0;
         for (AbstractRecruitEntity member : members) {
             CompoundTag tag = member.getPersistentData().getCompound(KEY);
             Vec3 slot = new Vec3(tag.getDouble("sx"), tag.getDouble("sy"), tag.getDouble("sz"));
-            if (horizontal(controlled(member).position().subtract(slot)).lengthSqr() > 0.85D * 0.85D) {
-                assembled = false;
-            }
+            if (horizontal(controlled(member).position().subtract(slot)).lengthSqr() <= 1.5D * 1.5D) inPlace++;
         }
-        if (!assembled) return;
+        boolean timedOut = level.getGameTime() - record.rallyStarted > RALLY_TIMEOUT_TICKS;
+        double share = inPlace / (double) members.size();
+        if (share < RALLY_ASSEMBLED_SHARE && !(timedOut && share >= RALLY_TIMEOUT_SHARE)) return;
         RTSRoutingSavedData.get(level).finishGroup(groupId);
         for (AbstractRecruitEntity recruit : members) {
             EscapeGoal goal = ACTIVE.remove(recruit.getUUID());
@@ -388,6 +508,14 @@ public final class RoutedGroupManager {
             recruit.setShouldHoldPos(true);
             recruit.holdFormation = true;
             recruit.isInFormation = true;
+            double fx = tag.getDouble("fx"), fz = tag.getDouble("fz");
+            if (fx * fx + fz * fz > 1.0E-6D) {
+                // Face the defensible direction: back toward the danger the regiment fled.
+                float yaw = (float) Math.toDegrees(Math.atan2(-fx, fz));
+                recruit.setYRot(yaw);
+                recruit.setYHeadRot(yaw);
+                recruit.setYBodyRot(yaw);
+            }
         }
         BattleMechanicsManager.onGroupRallied(level, groupId, members);
         // Command returns as Hold, never as the order that preceded the rout.
@@ -462,6 +590,7 @@ public final class RoutedGroupManager {
     @SubscribeEvent
     public static void onStop(ServerStoppedEvent event) {
         ACTIVE.clear();
+        SAFE_SECONDS.clear();
         ENFORCE_QUEUED.clear();
         RTSRoutingSavedData.forget();
     }
@@ -527,14 +656,22 @@ public final class RoutedGroupManager {
             Vec3 direction = new Vec3(rout.getDouble("dx"), 0.0D, rout.getDouble("dz"));
             if (direction.lengthSqr() < 0.001D) direction = new Vec3(1.0D, 0.0D, 0.0D);
             direction = direction.normalize();
-            // Keep the original escape heading. Replacing it with the current nearest
-            // threat made separate enemies pull the route back and forth; alternating
-            // +/-60-degree stall corrections made the classic 10-block shuttle even worse.
-            // PathNavigation is allowed to route around terrain while the strategic heading
-            // remains outward from the battle.
-            rout.putDouble("dx", direction.x);
-            rout.putDouble("dz", direction.z);
-            Vec3 desired = mover.position().add(direction.scale(16.0D));
+            // Each man flees individually: the stored outward heading (stable, so separate
+            // enemies cannot pull the route back and forth) blended with his own way away from
+            // the nearest local threat. Never replaced by it: no shuttle.
+            Vec3 personal = direction;
+            LivingEntity threat = nearestThreat(recruit, LOCAL_FLEE_RADIUS);
+            if (threat != null) {
+                Vec3 away = horizontal(mover.position().subtract(threat.position()));
+                if (away.lengthSqr() > 1.0E-4D) {
+                    Vec3 blended = direction.scale(0.6D).add(away.normalize().scale(0.4D));
+                    if (blended.lengthSqr() > 1.0E-4D) personal = blended.normalize();
+                }
+            }
+            // A small fixed per-man spread so the body does not funnel into one file.
+            double spread = ((recruit.getUUID().getLeastSignificantBits() & 255L) / 255.0D - 0.5D) * 0.5D;
+            personal = new Vec3(personal.x - personal.z * spread, 0.0D, personal.z + personal.x * spread).normalize();
+            Vec3 desired = mover.position().add(personal.scale(16.0D));
             BlockPos surface = FormationUtils.getPositionOrSurface((ServerLevel) recruit.level(), BlockPos.containing(desired));
             recruit.getNavigation().moveTo(desired.x, surface.getY(), desired.z, ESCAPE_SPEED);
             if (mover instanceof Mob mount && mover != recruit) {

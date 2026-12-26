@@ -133,7 +133,8 @@ public final class RTSOfficerSavedData extends SavedData {
                 CompoundTag tag = (CompoundTag) raw;
                 data.outbox.add(new OfficerServiceSummary(tag.getUUID("id"), tag.getString("officer"),
                         tag.getUUID("recruit"), tag.getLong("seq"), tag.getDouble("minutes"),
-                        domains(tag.getCompound("expertise")), domains(tag.getCompound("gained"))));
+                        domains(tag.getCompound("expertise")), domains(tag.getCompound("gained")),
+                        tag.getString("kind")));
             } catch (RuntimeException ignored) { /* damaged entry: drop it, keep the rest */ }
         }
         return data;
@@ -162,6 +163,7 @@ public final class RTSOfficerSavedData extends SavedData {
             tag.putDouble("minutes", summary.serviceMinutes());
             tag.put("expertise", domains(summary.expertise()));
             tag.put("gained", domains(summary.expertiseGained()));
+            tag.putString("kind", summary.kind());
             pending.add(tag);
         }
         root.put("outbox", pending);

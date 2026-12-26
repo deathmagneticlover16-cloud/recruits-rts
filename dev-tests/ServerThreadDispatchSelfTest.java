@@ -46,12 +46,12 @@ public final class ServerThreadDispatchSelfTest {
         double resolve = 35.0D;
 
         @Override public long now() { return now; }
-        @Override public double resolve(UUID groupId) { return resolve; }
-        @Override public boolean standardPresent(UUID groupId) { return false; }
-        @Override public synchronized void applyMorale(UUID groupId, double delta) {
+        @Override public synchronized double applyShock(UUID groupId, double raw) {
             if (Thread.currentThread() != owner) offOwnerWrites.incrementAndGet();
             applied.incrementAndGet();
+            double delta = ee.lastpagans.recruitsrtscamera.regiment.MoraleMath.resolvedShock(raw, resolve);
             totalDelta += delta;
+            return delta;
         }
 
         int drain() { return dispatcher.drain(Integer.MAX_VALUE, e -> { throw e; }); }
@@ -116,7 +116,7 @@ public final class ServerThreadDispatchSelfTest {
         worker.join();
         rig.drain();
         check(rig.applied.get() == 1, "the same event reported from two threads counts once");
-        rig.now += 400L; // outside the ledger window
+        rig.now += ee.lastpagans.recruitsrtscamera.regiment.MoraleMath.ShockLedger.DEDUPE_TICKS + 1L; // outside the dedupe window
         rig.shocks.submit(rig, group, "general:c", 12.0D);
         check(rig.applied.get() == 2, "the same key after the window is a new event");
         rig.shocks.submit(rig, group, null, 2.0D);

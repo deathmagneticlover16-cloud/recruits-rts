@@ -71,6 +71,16 @@ public final class FormationRuntime {
         NativeFormationController.preferMoraleBearerSlots(groupId, recruits);
     }
 
+    /** Front-rank members (front-most man of each file) for combat frontage. */
+    public static java.util.Set<UUID> frontRank(UUID groupId) {
+        return NativeFormationController.frontRank(groupId);
+    }
+
+    /** World slot of one formation member, or null. */
+    public static Vec3 slotPosition(UUID groupId, UUID recruitId) {
+        return NativeFormationController.slotPosition(groupId, recruitId);
+    }
+
     public static Float formationHeading(UUID groupId) {
         return NativeFormationController.heading(groupId);
     }

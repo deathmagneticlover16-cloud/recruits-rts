@@ -41,5 +41,11 @@ public final class RecruitsRTSCameraMod {
         // mod that is really loaded; installed here, before any other mod's setup can register.
         ee.lastpagans.recruitsrtscamera.api.officer.OfficerIntegration.installModVerifier(
                 id -> net.minecraftforge.fml.ModList.get() != null && net.minecraftforge.fml.ModList.get().isLoaded(id));
+        // Training-ground authorization: exactly one trusted provider mod id ("settlements" unless
+        // the server operator sets -Drecruits_rts.trainingGroundProvider=<modid>). Registration
+        // closes when the server starts (see DrillService.onServerAboutToStart).
+        ee.lastpagans.recruitsrtscamera.api.training.TrainingGroundIntegration.configure(
+                System.getProperty("recruits_rts.trainingGroundProvider", "settlements"),
+                id -> net.minecraftforge.fml.ModList.get() != null && net.minecraftforge.fml.ModList.get().isLoaded(id));
     }
 }

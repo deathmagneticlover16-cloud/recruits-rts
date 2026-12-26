@@ -1,4 +1,4 @@
-# Regiment, combat AI, statistics and officers (0.25.0)
+# Regiment, combat AI, statistics and officers (0.27.0)
 
 This document describes how regiments are evaluated and controlled from 0.25.0-server.1.
 All constants below are **provisional**: they were chosen to be plausible and testable, and
@@ -19,7 +19,7 @@ named here) or exposed in the server config.
 | Movement and target authority | Existing executors (formation runtime, attack manager, cavalry controller) | Unchanged in this overhaul |
 | Charge session | `battle/ChargeManager` using `regiment/ChargeSession` and `regiment/ChargeImpact` | Replaces the `chargeUntil` timer and both old charge damage paths |
 | Encumbrance | `troops/TroopStatService` with `regiment/Encumbrance` | The label thresholds are the movement thresholds |
-| UI snapshot | `battle/GroupBattleSnapshot`, built by `BattleMechanicsManager.snapshot`, sent only to the owner | Protocol `rts-camera-169` |
+| UI snapshot | `battle/GroupBattleSnapshot`, built by `BattleMechanicsManager.snapshot`, sent only to the owner | Protocol `rts-camera-170` |
 | Individual inspection | `server/RegimentInspectionService` (data), `client/RegimentInspectionState` (state), `client/RTSOutlineRegistry` (outlines) | Display only; see `REGIMENT_INSPECTION.md` |
 | Officer origin integration | `api/officer/OfficerIntegration` | See `SETTLEMENTS_INTEGRATION.md` |
 
@@ -112,18 +112,23 @@ Each soldier stores their own training. It persists with the entity through unlo
 - An unloaded officer keeps its assignment.
 - Death, a regiment change or an owner change ends the assignment.
 
-**Passive training:**
-- Training runs in 1-minute batches, only when all of these hold:
-  - the officer is valid and loaded;
-  - the regiment is not routing;
-  - it is not in an active combat session;
-  - its average exhaustion is at most 70.
-- `ceiling = 45 · relevance(role, cap) · clamp(0.15 + 0.75·domain + 0.10·leadership)`
-- `rate = 0.08/min · trainingRateScale · relevance · (0.3 + 0.7·domain)`
-- Each batch moves the value asymptotically toward the ceiling: `gained = (ceiling − v)·(1 − e^(−rate·minutes/ceiling))`.
-- Training never decreases. A weaker officer cannot lower earlier training, only fail to raise it.
-- If the officer dies, training stops and the men keep what they learned.
-- With an ordinary officer (expertise 20), fresh foot soldiers reach about half of a 14.4 Melee Skill ceiling in roughly 4.7 hours of eligible service.
+**Drill (explicit, since 0.27.0):** there is no passive training. A regiment trains only in a drill session that its owner starts.
+- The inspector's Drill line, outside the command bar, shows `Drilling`, `Resting`, `Paused: <reason>`, `Idle` or `Cannot train: <reason>`, with small `[Drill]`, `[Rest]` and `[Stop]` actions. These are requests (`DrillRequestPacket`), not battle orders; the server decides.
+- **Start conditions:** drill is enabled; the regiment is present, not routed and not threatened; for Drill, the assigned officer is present within `commandRange` and at least 2 men take part.
+- **Where:** an administrator training ground that contains the regiment; else the trusted Settlements provider's lease (fail closed); else, only if `allowFieldDrill` is true (false by default), the open field.
+- **Revalidated every second:**
+  - stops on any accepted order, rout, combat or threat, officer death or loss, leaving the ground, dimension change or a denied lease renewal;
+  - pauses while the officer is away, exhaustion exceeds `drillMaxExhaustion` (resumes 15 below), food is short, or every man is at his ceiling.
+  - A stopped session never restarts by itself.
+- **Costs are charged once per 1-minute batch of valid time:** hunger `drillHungerPerMinute` and exhaustion `drillExhaustionPerMinute`.
+- **Accrual per batch:**
+  - `ceiling = 45 · relevance(role, cap) · clamp(0.15 + 0.75·domain + 0.10·leadership)`;
+  - `rate = 0.25/min · drillTrainingRateScale · relevance · (0.3 + 0.7·domain)`;
+  - each batch moves the value asymptotically: `gained = (ceiling − v)·(1 − e^(−rate·minutes/ceiling))`.
+  - With an ordinary officer (expertise 20), foot soldiers reach half of the 14.4 Melee Skill ceiling in about 91 minutes of valid drill (the target band is 60–120 minutes).
+- Training never decreases, and the men keep what they learned if the officer dies.
+- **Rest** at an authorized camp or ground (REST activity) is the only full morale recovery.
+- A summary is queued when a session ends (drill) and when a battle ends (battle).
 
 **Role and domain:**
 - A soldier's role is Mounted if riding, Missile if carrying a usable ranged weapon, and Foot otherwise.
@@ -131,10 +136,16 @@ Each soldier stores their own training. It persists with the entity through unlo
 - Officer domains are Foot, Mounted and Missile, plus Leadership. Each is 0..100, starting at 20.
 
 **Officer expertise growth:**
-- Service gain per batch: `min(0.5, 0.012·minutes·min(1, n/12)·share·(1 − e/100))`.
-  - It needs at least 4 soldiers.
-  - It is multiplied by the officer-origin learning potential while a valid provider answer exists.
-- Battle award, once per combat session and only if the officer survives with at least 6 engaged men: `1.5·min(1, n/24)·(1 − e/100)`.
+- **Drill:** the officer gains `drillOfficerExpertiseShare` of the service formula per batch, with diminishing returns and the officer-origin learning potential.
+- **Battle service:** once per battle record, for a surviving assigned officer whose regiment had at least 6 participants and real hostile exchanges: `1.5·min(1, n/24)·share·(1 − e/100)` per domain, split by the participants' roles.
+- **Administrator overrides** (`/rts training officer set`) are marked on the record and are never offered to the provider as dynastic knowledge.
+
+**Command term (live, never stored):** `E = clamp((expertise − 20)/80)`, applied only while the assigned officer is present, alive, not routing and within `commandRange`:
+- Mounted: +20 Charge Bonus, +12 Discipline.
+- Foot: +12 Melee Skill, +12 Melee Defence, +12 Discipline.
+- Missile: +18 Missile Skill, +12 Discipline.
+- Leadership: +15 Resolve, +10 Discipline.
+- Discipline takes the largest term, not the sum, and skills are capped at 95. The inspector tooltip shows the term as "Officer command".
 
 **Migration:**
 - On first read, each soldier's legacy XP level converts once into training: Melee Skill min(20, 2L), Melee Defence min(15, 1.5L), Missile Skill min(20, 2L) if ranged, and Discipline min(10, L).
@@ -192,28 +203,29 @@ A mounted contact without a charge order still has physical momentum, but it cou
 - Horsemen gain and recover at 0.7×. Recovery while still is 0.1 per tick × load factor × Endurance factor.
 - Stages are 32, 58 and 82. Each stage slows movement by 4, 9 or 16%; this is the only movement effect of exhaustion.
 
-**Morale:**
-- Morale is the native value. All shocks are keyed and pass one `ShockLedger` per regiment:
-  - The same key inside 10 seconds is applied once.
-  - The effective shock is `raw/(1 + recentTotal/30)`.
-  - It is then scaled by Resolve.
-  - A carried standard absorbs 20% of it.
-- Shock sources:
-  - casualties: `losses/baseline·28`, plus 2.5 for losses of at least 15%;
-  - charge contact;
-  - cavalry pressure (once per second per regiment);
-  - fallen standard: 10;
-  - officer death: 22;
-  - general death: 24;
-  - rout contagion.
-- **States:**
-  - Wavering begins below 25 and ends above 32.
-  - The regiment routs below 4, or below 8 when an archer majority is caught in melee.
-- **Contagion:** only friendly regiments within 40 blocks are affected.
-  - Shock is `9·(1 − d/40)²`, multiplied by 0.35 if the regiment is not pressured, by 0.5 if it has an officer or standard, and by `(1.3 − 0.6·cohesion)`.
-  - It is multiplied by `regiments.routContagionScale`.
-  - It is applied once per routed regiment.
-- **Rally:** survivors re-form, morale is raised to at least 36, and the order becomes Hold.
+**Morale (0.27.0):** morale is the native value, written only through `MoraleAuthority`. A mixin blocks native increases for serving regiments (owner present, in a group or routing); native decreases such as starvation still apply. The commander morale aura is deleted.
+- **Shocks:** all are keyed and pass one `ShockLedger` per regiment, with dedupe within 120 s and damping inside a window. Resolve applies once per soldier per shock, and a carried standard gives one bounded resistance (×0.85).
+- **Casualties:** only verified deaths, persisted in `recruits_rts_camera_battles`. Shock is `F(p) = 100p + 160p²` of committed strength, plus a premium for rapid losses. A soldier is counted once; reinforcements raise the committed baseline.
+- **Pressure:** a sampler running once per second combines contact, odds, flank, rear, isolation, disorder, exhaustion, missile fire and cavalry with noisy-or, up to 3/s. The reasons appear in the inspector.
+- **Deaths:** only the assigned officer's death gives the officer shock. The player general's death affects only regiments within 48 blocks.
+- **Contagion:** a rout affects nearby friendly or allied regiments within 32 blocks, once per episode, nearest first and at most 16.
+- **States:** wavering below 45, steady again above 55. A rout needs two confirmed samples below 20 (30 for missile troops trapped in melee); a crushing shock (≥ 12) routs at once. Outside a battle a rout is capped at wavering.
+- **Wavering:** the regiment cannot charge and loses 15 Discipline toward cohesion.
+- **Recovery:** after 60 s of verified safety the field recovers 0.15/s up to 62. Full rest (0.5/s up to 90) only at an authorized camp. There is no offline recovery.
+- **Escape:** a rout cancels every order, attack, charge and throw. Men flee individually, away from the threat. The group rallies after a safe window with hysteresis (8 s), at a centre pushed away from enemy lines. The rally finishes with 70% assembled (or 50% after a timeout) and returns in Hold facing the danger. Morale is raised to the rally floor (rout + 5 = 25) once per episode; the old 36 floor is removed. Routers keep their exhaustion.
+- **Battle end:** after 120 s with no threat or contact, the record ends and battle service is awarded.
+
+**Frontage (0.27.0):** infantry melee no longer releases the formation.
+- Each man fights only enemies within a 4-block leash of his own slot.
+- Rear ranks refill vacancies (the man behind steps forward).
+- With nobody in contact, the line advances locally (at most 6 blocks per step) when the enemy is within 16 blocks; otherwise it holds.
+- Engage is not a chase: a routed target ends the engagement in Hold.
+- Hold defends locally. Cavalry and ranged behaviour is unchanged. Cohesion uses partial slots.
+
+**Charge contact episodes:** an ordered charge opens one 60-tick episode per defending regiment.
+- Distinct strikers and the frontage they reach publish increments toward one regiment-scale budget: participation is `0.7·min(1, strikers/max(4, 0.35·attackers)) + 0.3·min(1, struck/max(3, 0.25·defenders))`.
+- A lone rider cannot break a regiment, and unordered mounted contact produces no regiment shock.
+- Charge power no longer applies a second exhaustion factor; fatigue counts once, through Charge Bonus.
 
 ## 7. UI
 
@@ -243,21 +255,39 @@ The snapshot is sent only to the regiment's owner.
 
 ## 9. Configuration and migration
 
-New `[regiments]` section:
-- `trainingEnabled`
-- `trainingRateScale`
+`[regiments]` keys:
+- `drillEnabled`
+- `allowFieldDrill` (false)
+- `drillTrainingRateScale`
+- `drillHungerPerMinute` (1.5)
+- `drillExhaustionPerMinute` (9)
+- `drillMaxExhaustion` (70)
+- `drillOfficerExpertiseShare` (0.35)
+- `commandRange` (32)
+- `commandContributionScale` (1)
 - `officerExpertiseRateScale`
 - `autoAssignOfficers`
 - `footChargeImpactDamage`
 - `footChargeMoraleShock`
 - `routContagionScale`
-- `inspectionMinimumFood` (0.26.0, display only)
+- `inspectionMinimumFood`
 
-Removed key: `[formationDoctrine] enabled`. Forge drops it on load and keeps every other value in existing server config files. No config file is reset.
+New `[morale]` section: field and rest recovery delay, ceiling and rate; `battleEndSafeSeconds` (120); `pressureScale`; `casualtyShockScale`; `rallySafeSeconds` (8); `threatRadius` (24).
+
+Removed in 0.27.0:
+- `trainingEnabled` and `trainingRateScale` (replaced by the drill keys);
+- the cavalry pressure keys (folded into the pressure sampler).
+
+Forge's config correction drops removed keys on load and adds new keys with their defaults; every other value is kept. Earlier removals: `[formationDoctrine] enabled`.
+
+Administrator commands (`/rts training ...`, permission level 3, every use logged): `status`, `start drill|rest`, `stop`, `advance <minutes>`, `set|add <capability> <value>`, `reset`, `officer inspect|set <domain> <value>|reset`, `ground define <id> <from> <to> <capacity> [drill|rest|both]`, `ground remove|list|provider`, `diagnostics`, and `test morale|exhaustion <targets> <value>` / `test shock <raw>`. Regiment commands act on the regiment of the recruit you look at.
 
 Saved data:
 - Soldier training: entity NBT `RecruitsRTSTraining`, `v = 1`.
 - Officer expertise: NBT `RecruitsRTSOfficer`, `v = 1`.
 - Assignments and outbox: `recruits_rts_camera_officers`, `v = 1`. Since 0.26.0 each assignment may carry the officer's last verified `name`; older builds ignore it.
 - Routing saved data adds a `voluntary` flag; older saves read it as false.
+- Battle ledgers: `recruits_rts_camera_battles`, `v = 1` (verified deaths, committed strength, participants, rout episodes).
+- Administrator training grounds: `recruits_rts_camera_training_grounds`, `v = 1`. Drill sessions and leases are runtime only.
+- Officer records carry an `admin` flag; summaries carry a `kind` (`drill` or `battle`).
 - Data stamped with a newer version is preserved and never overwritten.

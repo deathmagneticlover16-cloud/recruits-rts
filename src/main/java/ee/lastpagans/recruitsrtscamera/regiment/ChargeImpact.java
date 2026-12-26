@@ -28,11 +28,16 @@ public final class ChargeImpact {
     public record Result(double bonusDamage, double shock, double attackerMomentumLoss,
                          double attackerCohesionLoss, double attackerExhaustion) { }
 
+    /**
+     * Charge power. Exhaustion is counted exactly once: through the condition term already in
+     * the attacker's Charge Bonus. (The former extra (1 - 0.5 exhaustion) factor double-counted
+     * fatigue and was removed; {@code Attack.exhaustion} is kept only for the attacker's own
+     * post-impact exhaustion cost.)
+     */
     public static double power(Attack a) {
         return CapabilityMath.clamp01(a.momentum()) * CapabilityMath.clamp01(a.approach())
                 * (0.5D + CapabilityMath.clamp01(a.chargeBonus() / 100.0D))
                 * (0.6D + 0.4D * CapabilityMath.clamp01(a.cohesion()))
-                * (1.0D - 0.5D * CapabilityMath.clamp01(a.exhaustion() / 100.0D))
                 * (a.mounted() ? 1.0D : 0.55D);
     }
 

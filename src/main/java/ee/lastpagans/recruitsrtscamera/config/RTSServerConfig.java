@@ -18,8 +18,25 @@ public final class RTSServerConfig {
     public static final ForgeConfigSpec.IntValue MAX_GROUPS_PER_ORDER;
     public static final ForgeConfigSpec.IntValue MAX_RECRUITS_PER_ORDER;
     public static final ForgeConfigSpec.BooleanValue HIDDENNESS_BLOCK_TARGETING;
-    public static final ForgeConfigSpec.BooleanValue TRAINING_ENABLED;
+    public static final ForgeConfigSpec.BooleanValue DRILL_ENABLED;
     public static final ForgeConfigSpec.DoubleValue TRAINING_RATE_SCALE;
+    public static final ForgeConfigSpec.BooleanValue ALLOW_FIELD_DRILL;
+    public static final ForgeConfigSpec.DoubleValue DRILL_HUNGER_PER_MINUTE;
+    public static final ForgeConfigSpec.DoubleValue DRILL_EXHAUSTION_PER_MINUTE;
+    public static final ForgeConfigSpec.DoubleValue DRILL_MAX_EXHAUSTION;
+    public static final ForgeConfigSpec.DoubleValue DRILL_OFFICER_EXPERTISE_SHARE;
+    public static final ForgeConfigSpec.DoubleValue COMMAND_RANGE;
+    public static final ForgeConfigSpec.DoubleValue COMMAND_CONTRIBUTION_SCALE;
+    public static final ForgeConfigSpec.DoubleValue FIELD_RECOVERY_DELAY_SECONDS;
+    public static final ForgeConfigSpec.DoubleValue FIELD_RECOVERY_CEILING;
+    public static final ForgeConfigSpec.DoubleValue FIELD_RECOVERY_RATE;
+    public static final ForgeConfigSpec.DoubleValue REST_RECOVERY_CEILING;
+    public static final ForgeConfigSpec.DoubleValue REST_RECOVERY_RATE;
+    public static final ForgeConfigSpec.DoubleValue BATTLE_END_SAFE_SECONDS;
+    public static final ForgeConfigSpec.DoubleValue PRESSURE_SCALE;
+    public static final ForgeConfigSpec.DoubleValue CASUALTY_SHOCK_SCALE;
+    public static final ForgeConfigSpec.DoubleValue RALLY_SAFE_SECONDS;
+    public static final ForgeConfigSpec.DoubleValue THREAT_RADIUS;
     public static final ForgeConfigSpec.DoubleValue OFFICER_EXPERTISE_RATE_SCALE;
     public static final ForgeConfigSpec.BooleanValue AUTO_ASSIGN_OFFICERS;
     public static final ForgeConfigSpec.DoubleValue FOOT_CHARGE_DAMAGE;
@@ -50,8 +67,6 @@ public final class RTSServerConfig {
     public static final ForgeConfigSpec.DoubleValue CAVALRY_FULL_CHARGE_SPEED;
     public static final ForgeConfigSpec.DoubleValue CAVALRY_MELEE_SHOCK;
     public static final ForgeConfigSpec.DoubleValue CAVALRY_RANGED_SHOCK;
-    public static final ForgeConfigSpec.DoubleValue CAVALRY_MELEE_PRESSURE;
-    public static final ForgeConfigSpec.DoubleValue CAVALRY_RANGED_PRESSURE;
     public static final ForgeConfigSpec SERVER;
     public static final ForgeConfigSpec.DoubleValue ARROW_LIGHT_ARMOR_DAMAGE;
     public static final ForgeConfigSpec.DoubleValue JAVELIN_LIGHT_ARMOR_DAMAGE;
@@ -109,22 +124,61 @@ public final class RTSServerConfig {
         // longer grant flat bonuses; Forge drops the stale key from existing files on load and
         // keeps every other administrator value.
         BUILDER.push("regiments");
-        TRAINING_ENABLED = BUILDER.comment("Regiments with a valid, living Commander Recruit assigned as officer gain passive training during eligible service (not routing, not in active combat).")
-                .define("trainingEnabled", true);
-        TRAINING_RATE_SCALE = BUILDER.comment("Provisional multiplier on passive training speed. 1.0 = an ordinary officer brings fresh men about halfway to their ceiling in roughly five hours of eligible service.")
-                .defineInRange("trainingRateScale", 1.0D, 0.0D, 10.0D);
-        OFFICER_EXPERTISE_RATE_SCALE = BUILDER.comment("Provisional multiplier on how fast officers gain personal expertise from credible service.")
+        // 0.27.0: passive "trainingEnabled"/"trainingRateScale" were removed. Soldiers train
+        // only in an explicit drill session; the new keys cannot be re-enabled by an old file.
+        DRILL_ENABLED = BUILDER.comment("Allow deliberate drill sessions: a regiment with its assigned officer, at an authorized training ground, explicitly started by its owner. Nothing trains passively.")
+                .define("drillEnabled", true);
+        TRAINING_RATE_SCALE = BUILDER.comment("Provisional multiplier on drill training speed. 1.0 = an ordinary officer brings fresh men about halfway to their fully relevant ceiling in roughly 90 minutes of valid drill.")
+                .defineInRange("drillTrainingRateScale", 1.0D, 0.0D, 10.0D);
+        ALLOW_FIELD_DRILL = BUILDER.comment("Standalone only: allow drilling anywhere safe without an authorized training ground. Off by default; never used while a training-ground provider is installed.")
+                .define("allowFieldDrill", false);
+        DRILL_HUNGER_PER_MINUTE = BUILDER.comment("Native Recruit hunger spent per participant per minute of valid drill. The native eating goal then consumes real carried food; that is the single food cost.")
+                .defineInRange("drillHungerPerMinute", 1.5D, 0.0D, 20.0D);
+        DRILL_EXHAUSTION_PER_MINUTE = BUILDER.comment("Exhaustion added per participant per minute of active drill (before Endurance).")
+                .defineInRange("drillExhaustionPerMinute", 9.0D, 0.0D, 60.0D);
+        DRILL_MAX_EXHAUSTION = BUILDER.comment("Drill pauses (no accrual) while average exhaustion is above this; men rest and resume.")
+                .defineInRange("drillMaxExhaustion", 70.0D, 20.0D, 95.0D);
+        DRILL_OFFICER_EXPERTISE_SHARE = BUILDER.comment("Fraction of the former passive officer service rate earned while leading a valid drill. Drill builds officer mastery much more slowly than troop basics.")
+                .defineInRange("drillOfficerExpertiseShare", 0.35D, 0.0D, 2.0D);
+        OFFICER_EXPERTISE_RATE_SCALE = BUILDER.comment("Provisional multiplier on how fast officers gain personal expertise from valid drill and genuine battle command.")
                 .defineInRange("officerExpertiseRateScale", 1.0D, 0.0D, 10.0D);
+        COMMAND_RANGE = BUILDER.comment("Blocks within which a living, eligible assigned officer contributes his temporary command bonus to his own regiment's soldiers.")
+                .defineInRange("commandRange", 32.0D, 4.0D, 96.0D);
+        COMMAND_CONTRIBUTION_SCALE = BUILDER.comment("Provisional multiplier on the officer's temporary command contribution to capabilities. 0 disables it.")
+                .defineInRange("commandContributionScale", 1.0D, 0.0D, 2.0D);
         AUTO_ASSIGN_OFFICERS = BUILDER.comment("When a regiment has no officer, assign a Commander Recruit already serving in it (owned by the same player, not training another regiment).")
                 .define("autoAssignOfficers", true);
         FOOT_CHARGE_DAMAGE = BUILDER.comment("Provisional flat impact scale for a full-momentum infantry charge contact, before armour. Mounted charges use cavalry.maxChargeBonusDamage.")
                 .defineInRange("footChargeImpactDamage", 4.0D, 0.0D, 30.0D);
         FOOT_CHARGE_SHOCK = BUILDER.comment("Provisional grouped morale shock from a full-momentum infantry charge into an unbraced, ordered line (before Resolve).")
                 .defineInRange("footChargeMoraleShock", 8.0D, 0.0D, 60.0D);
-        ROUT_CONTAGION_SCALE = BUILDER.comment("Multiplier on the morale shock nearby friendly regiments feel when an ally routs. Local only (40 blocks); 0 disables.")
+        ROUT_CONTAGION_SCALE = BUILDER.comment("Multiplier on the morale shock nearby friendly or allied regiments feel when a regiment breaks. Local only (32 blocks); 0 disables.")
                 .defineInRange("routContagionScale", 1.0D, 0.0D, 3.0D);
         INSPECTION_MINIMUM_FOOD = BUILDER.comment("Display only: carried food items below which the individual inspection overlay marks a recruit's food supply red. Changes no food capacity, consumption or encumbrance.")
                 .defineInRange("inspectionMinimumFood", 8, 1, 64);
+        BUILDER.pop();
+
+        BUILDER.push("morale");
+        FIELD_RECOVERY_DELAY_SECONDS = BUILDER.comment("Seconds of continuous verified safety (no threat, contact, damage or pursuit) before idle survivors begin to recover confidence in the field.")
+                .defineInRange("fieldRecoveryDelaySeconds", 60.0D, 10.0D, 1800.0D);
+        FIELD_RECOVERY_CEILING = BUILDER.comment("Field recovery never raises morale above this. Soldiers already above it are not lowered.")
+                .defineInRange("fieldRecoveryCeiling", 62.0D, 0.0D, 100.0D);
+        FIELD_RECOVERY_RATE = BUILDER.comment("Field recovery in morale points per second once eligible.")
+                .defineInRange("fieldRecoveryPerSecond", 0.15D, 0.0D, 1.0D);
+        REST_RECOVERY_CEILING = BUILDER.comment("Morale a deliberate rest session at an authorized camp or settlement can restore.")
+                .defineInRange("restRecoveryCeiling", 90.0D, 0.0D, 100.0D);
+        REST_RECOVERY_RATE = BUILDER.comment("Rest recovery in morale points per second while a valid rest session is active and safe.")
+                .defineInRange("restRecoveryPerSecond", 0.5D, 0.0D, 2.0D);
+        BATTLE_END_SAFE_SECONDS = BUILDER.comment("Seconds of continuous verified safety after which a regiment's battle record (committed strength, losses) closes. Lulls shorter than this do not reset a battle.")
+                .defineInRange("battleEndSafeSeconds", 120.0D, 20.0D, 1800.0D);
+        PRESSURE_SCALE = BUILDER.comment("Multiplier on contextual battlefield pressure (odds, exposed flanks, isolation, disorder, exhaustion, fire). 0 disables pressure.")
+                .defineInRange("pressureScale", 1.0D, 0.0D, 3.0D);
+        CASUALTY_SHOCK_SCALE = BUILDER.comment("Multiplier on the casualty curve F(p) = 100p + 160p^2 and its rapid-loss premium.")
+                .defineInRange("casualtyShockScale", 1.0D, 0.0D, 3.0D);
+        RALLY_SAFE_SECONDS = BUILDER.comment("Continuous seconds a routed or withdrawing body must be safe (no threat near survivors or the rally point, no damage, no pursuit) before it may rally.")
+                .defineInRange("rallySafeSeconds", 8.0D, 2.0D, 60.0D);
+        THREAT_RADIUS = BUILDER.comment("Blocks around a regiment in which a hostile, able combatant counts as a threat for safety, recovery and drill checks.")
+                .defineInRange("threatRadius", 24.0D, 8.0D, 64.0D);
         BUILDER.pop();
 
         BUILDER.push("tacticalRuntime");
@@ -197,14 +251,12 @@ public final class RTSServerConfig {
                 .defineInRange("fullChargeRunupBlocks", 22.0D, 8.0D, 60.0D);
         CAVALRY_FULL_CHARGE_SPEED = BUILDER.comment("Measured horizontal blocks/tick required for full charge damage. Teleports, falls and sharp turns do not build momentum.")
                 .defineInRange("fullChargeSpeed", 0.72D, 0.40D, 1.2D);
-        CAVALRY_MELEE_SHOCK = BUILDER.comment("Maximum immediate group morale loss from a cavalry impact against foot melee. The strongest impact sets the total shock budget for each defending group over two seconds.")
+        CAVALRY_MELEE_SHOCK = BUILDER.comment("Maximum immediate group morale loss from a cavalry impact against foot melee. Shock from one charge is aggregated over a short contact episode per defending regiment, scaled by the attacking frontage that really struck.")
                 .defineInRange("meleeChargeMoraleShock", 14.0D, 0.0D, 100.0D);
         CAVALRY_RANGED_SHOCK = BUILDER.comment("Maximum cavalry charge morale shock against dismounted ranged troops.")
                 .defineInRange("rangedChargeMoraleShock", 30.0D, 0.0D, 100.0D);
-        CAVALRY_MELEE_PRESSURE = BUILDER.comment("Additional group morale loss per second of damaging close combat against cavalry. Applied once per defending group, not once per horse.")
-                .defineInRange("meleeMoralePressurePerSecond", 2.0D, 0.0D, 30.0D);
-        CAVALRY_RANGED_PRESSURE = BUILDER.comment("Additional group morale loss per second when cavalry damages dismounted ranged troops in close combat.")
-                .defineInRange("rangedMoralePressurePerSecond", 8.0D, 0.0D, 50.0D);
+        // 0.27.0: meleeMoralePressurePerSecond / rangedMoralePressurePerSecond were removed.
+        // Cavalry threat is part of the unified contextual pressure sampler.
         BUILDER.pop();
 
         BUILDER.push("projectiles");

@@ -49,14 +49,19 @@ public final class RegimentOrderRegistry {
         Verdict worst = Verdict.ACCEPTED;
         for (UUID groupId : groups) {
             Verdict verdict = RegimentOrders.accept(command(groupId), order,
-                    order != Order.CHARGE || ChargeManager.mayCharge(groupId));
+                    // Wavering men will not charge: a behavioural consequence of low morale.
+                    order != Order.CHARGE || (ChargeManager.mayCharge(groupId) && !BattleMechanicsManager.isWavering(groupId)));
             if (verdict != Verdict.ACCEPTED) worst = verdict;
         }
         if (worst != Verdict.ACCEPTED) {
             if (sender != null) sender.displayClientMessage(Component.literal(reason(worst)), true);
             return false;
         }
-        for (UUID groupId : groups) record(groupId, order);
+        for (UUID groupId : groups) {
+            record(groupId, order);
+            // A battle order ends any drill or rest session (it never restarts by itself).
+            DrillService.onOrder(groupId);
+        }
         return true;
     }
 

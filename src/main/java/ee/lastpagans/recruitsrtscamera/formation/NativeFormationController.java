@@ -6,6 +6,7 @@ import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
 import ee.lastpagans.recruitsrtscamera.animation.CommanderAnimationHints;
 import ee.lastpagans.recruitsrtscamera.config.RTSServerConfig;
 import ee.lastpagans.recruitsrtscamera.compat.TerrainSurfaceResolver;
+import ee.lastpagans.recruitsrtscamera.combat.FrontageCombat;
 import ee.lastpagans.recruitsrtscamera.combat.TacticalCombatManager;
 import ee.lastpagans.recruitsrtscamera.combat.ProjectileAwarenessManager;
 import ee.lastpagans.recruitsrtscamera.combat.ShieldTactics;
@@ -366,7 +367,8 @@ public final class NativeFormationController {
         for (State state : STATES.values()) {
             MountControl mountControl = state.mountControls.remove(id);
             if (mountControl != null) mountControl.release();
-            state.offsets.remove(id);
+            FormationSlotMath.Offset vacant = state.offsets.remove(id);
+            if (vacant != null) refillVacancy(state, vacant);
             state.facings.remove(id);
             state.agents.remove(id);
             state.locked.remove(id);
@@ -523,9 +525,6 @@ public final class NativeFormationController {
             // stationary swing from the slot with formation-owned facing. Hold formation
             // discipline until the commander issues an attack order.
             if (travelling) TacticalCombatManager.clearAutomaticTarget(recruit);
-            if (!TacticalCombatManager.ownsControlledTarget(recruit) && recruit.getTarget() != null) {
-                recruit.setTarget(null);
-            }
             Mob mover = controlledMob(recruit);
             if (mover == null) continue;
             syncMountControl(state, recruit, mover);
@@ -534,6 +533,20 @@ public final class NativeFormationController {
             Vec3 desired = columnTransit
                     ? trailPosition(state, transitIndex)
                     : worldSlot(state.center, slotHeading, offset);
+            // Combat frontage: a dismounted man may fight an enemy inside the leash of his own
+            // slot (engaged by order, or a held line defending itself). Beyond the leash he
+            // drops the target and returns to his place; the formation keeps owning him.
+            boolean frontage = !travelling && mover == recruit && FrontageCombat.active(state.groupId);
+            boolean fightingLocally = frontage && FrontageCombat.mayFightLocally(recruit, state.groupId, desired);
+            // Ranged men keep their controlled targets: reach is their frontage.
+            boolean rangedReach = TacticalCombatManager.ranged(recruit) && TacticalCombatManager.ownsControlledTarget(recruit);
+            if (!fightingLocally && !rangedReach && recruit.getTarget() != null
+                    && (frontage || !TacticalCombatManager.ownsControlledTarget(recruit))) {
+                if (frontage && TacticalCombatManager.ownsTarget(recruit)) {
+                    TacticalCombatManager.lock(recruit, state.groupId, null);
+                }
+                recruit.setTarget(null);
+            }
             Agent agent = state.agents.computeIfAbsent(recruit.getUUID(), Agent::new);
             Vec3 grounded = agent.grounded(level, mover, desired);
             if (grounded != null) desired = grounded;
@@ -548,8 +561,11 @@ public final class NativeFormationController {
             double catchUpScale = catchUpScale(Math.sqrt(slotError), mountedMember);
             recruit.setHoldPos(desired);
             RecruitRuntimeRegistry.claimFormation(recruit, desired, state.velocity);
-            boolean arrived = drive(level, recruit, mover, desired, agent, columnTransit,
-                    state.velocity, catchUpScale);
+            // A man fighting inside his leash is moved by his native melee goal (bounded local
+            // movement); everyone else is driven to his slot.
+            boolean arrived = fightingLocally
+                    ? horizontalDistanceSq(mover.position(), desired) <= FrontageCombat.LEASH * FrontageCombat.LEASH
+                    : drive(level, recruit, mover, desired, agent, columnTransit, state.velocity, catchUpScale);
             CommanderAnimationHints.updateMovement(recruit, travelling || !arrived,
                     RTSMovementBoostManager.isHastyActive(state.groupId));
             // Formation movement owns rotation in exactly one place. Native MoveControl,
@@ -764,6 +780,51 @@ public final class NativeFormationController {
         }
         if (slotDistance <= 1.55D) return 1.0D;
         return 1.0D + 0.25D * Math.min(1.0D, (slotDistance - 1.55D) / 6.5D);
+    }
+
+    /**
+     * Vacancy refill: the man directly behind in the same file steps into the vacant place, and
+     * so on down the file, so the front rank closes up and the gap ends at the rear.
+     */
+    private static void refillVacancy(State state, FormationSlotMath.Offset vacant) {
+        FormationSlotMath.Offset hole = vacant;
+        for (int guard = 0; guard < 64; guard++) {
+            UUID behind = null;
+            FormationSlotMath.Offset behindOffset = null;
+            for (Map.Entry<UUID, FormationSlotMath.Offset> entry : state.offsets.entrySet()) {
+                FormationSlotMath.Offset o = entry.getValue();
+                if (Math.abs(o.right() - hole.right()) > 0.05D || o.back() <= hole.back() + 0.05D) continue;
+                if (behindOffset == null || o.back() < behindOffset.back()) { behind = entry.getKey(); behindOffset = o; }
+            }
+            if (behind == null) return;
+            state.offsets.put(behind, hole);
+            state.locked.remove(behind);
+            hole = behindOffset;
+        }
+    }
+
+    /** Front-rank members: the front-most man of each file. Empty when no formation exists. */
+    public static Set<UUID> frontRank(UUID groupId) {
+        State state = groupId == null ? null : STATES.get(groupId);
+        if (state == null) return Set.of();
+        Map<Long, UUID> front = new HashMap<>();
+        Map<Long, Double> depth = new HashMap<>();
+        for (Map.Entry<UUID, FormationSlotMath.Offset> entry : state.offsets.entrySet()) {
+            long file = Math.round(entry.getValue().right() * 10.0D);
+            Double best = depth.get(file);
+            if (best == null || entry.getValue().back() < best) {
+                depth.put(file, entry.getValue().back());
+                front.put(file, entry.getKey());
+            }
+        }
+        return new HashSet<>(front.values());
+    }
+
+    /** World position of one member's slot, or null. */
+    public static Vec3 slotPosition(UUID groupId, UUID recruitId) {
+        State state = groupId == null ? null : STATES.get(groupId);
+        FormationSlotMath.Offset offset = state == null ? null : state.offsets.get(recruitId);
+        return offset == null ? null : worldSlot(state.center, state.slotHeading, offset);
     }
 
     private static boolean drive(

@@ -132,7 +132,16 @@ public final class RTSGroupAttackManager {
         SINGLE_TARGETS.put(attackingGroupId, state);
         // Ranged groups keep their slots while firing. Native Recruits used to release the
         // formation here, which made archers scatter as soon as their target died.
-        if (classifyApproach(recruits) != ApproachKind.DIRECT) {
+        ApproachKind kind = classifyApproach(recruits);
+        if (kind == ApproachKind.INFANTRY && frontageEligible(attackingGroupId, recruits)) {
+            // Combat frontage: the formation keeps owning its men; front ranks fight inside
+            // their leash and the line advances locally toward the target.
+            state.frontage = true;
+            FrontageCombat.engage(attackingGroupId);
+            faceFormationToward(attackingGroupId, recruits, List.of(target));
+            retargetFrontage(attackingGroupId, recruits, List.of(target), null);
+            return recruits.size();
+        } else if (kind != ApproachKind.DIRECT) {
             releaseFormationForCombat(sender, attackingGroupId, recruits);
         } else {
             faceFormationToward(attackingGroupId, recruits, List.of(target));
@@ -200,6 +209,7 @@ public final class RTSGroupAttackManager {
                 ee.lastpagans.recruitsrtscamera.battle.ChargeManager.replaced(groupId);
                 ACTIVE.remove(groupId);
                 SINGLE_TARGETS.remove(groupId);
+                FrontageCombat.release(groupId);
                 TacticalCombatManager.cancelGroup(groupId);
                 CavalryTacticalController.cancelGroup(groupId);
             }
@@ -326,6 +336,21 @@ public final class RTSGroupAttackManager {
                 continue;
             }
 
+            if (state.frontage) {
+                if (ee.lastpagans.recruitsrtscamera.battle.RoutedGroupManager.isGroupRouting(state.targetGroupId)) {
+                    // No automatic pursuit of a routed regiment: the line holds its ground.
+                    holdAfterEngagement(sourceGroupId, state.sender, "The enemy broke; the line holds.");
+                    continue;
+                }
+                int inContact = retargetFrontage(state.sourceGroupId, attackers, candidates, state.lockedTargets);
+                if (inContact == 0 && !advanceLocally(state.sourceGroupId, attackers, candidates,
+                        state.advanceCooldown -= RETARGET_INTERVAL_TICKS)) {
+                    holdAfterEngagement(sourceGroupId, state.sender, "The enemy withdrew; the line holds.");
+                } else if (inContact == 0 && state.advanceCooldown <= 0) {
+                    state.advanceCooldown = 40;
+                }
+                continue;
+            }
             retargetEngagedAttackers(state, attackers, candidates);
         }
 
@@ -365,6 +390,20 @@ public final class RTSGroupAttackManager {
                 RecruitCommanderUtil.setRecruitsClearTargets(attackers);
                 state.facingTicks -= RETARGET_INTERVAL_TICKS;
                 if (state.facingTicks > 0) continue;
+            }
+            if (state.frontage) {
+                if (target instanceof AbstractRecruitEntity routed && ee.lastpagans.recruitsrtscamera.battle.RoutedGroupManager.isRouting(routed)) {
+                    holdAfterEngagement(sourceGroupId, sender, "The enemy broke; the line holds.");
+                    continue;
+                }
+                int inContact = retargetFrontage(sourceGroupId, attackers, List.of(target), null);
+                if (inContact == 0 && !advanceLocally(sourceGroupId, attackers, List.of(target),
+                        state.advanceCooldown -= RETARGET_INTERVAL_TICKS)) {
+                    holdAfterEngagement(sourceGroupId, sender, "The target is out of reach; the line holds.");
+                } else if (inContact == 0 && state.advanceCooldown <= 0) {
+                    state.advanceCooldown = 40;
+                }
+                continue;
             }
             boolean throwAllowed = fireAtWill(level, sourceGroupId);
             for (AbstractRecruitEntity attacker : attackers) {
@@ -471,10 +510,23 @@ public final class RTSGroupAttackManager {
                     .min(Comparator.comparingDouble(attacker -> attacker.position().distanceToSqr(enemyCenter)))
                     .map(AbstractRecruitEntity::getUUID).orElse(null);
         }
+        if (state.approachKind == ApproachKind.INFANTRY && frontageEligible(state.sourceGroupId, attackers)) {
+            // Combat frontage instead of a blanket release: the formation keeps every man;
+            // front ranks fight inside the leash of their slots (their native melee goal moves
+            // them), rear ranks give depth and refill vacancies.
+            state.frontage = true;
+            FrontageCombat.engage(state.sourceGroupId);
+            faceFormationToward(state.sourceGroupId, attackers, candidates);
+            state.phase = Phase.ENGAGED;
+            state.approachTicks = 0;
+            state.replanTicks = 0;
+            state.lastApproachDestination = null;
+            retargetFrontage(state.sourceGroupId, attackers, candidates, state.lockedTargets);
+            return;
+        }
         if (state.approachKind != ApproachKind.DIRECT) {
-            // Both infantry and cavalry keep ranks during the approach, then release at
-            // contact. Keeping an infantry charge formation-owned after arrival left its
-            // members with targets but no combat locomotion, so the charge never happened.
+            // Cavalry keeps its committed runs (and mixed groups with riders fall back to the
+            // release): ranks are kept during the approach, then released at contact.
             releaseFormationForCombat(state.sender, state.sourceGroupId, attackers);
         } else {
             faceFormationToward(state.sourceGroupId, attackers, candidates);
@@ -489,6 +541,92 @@ public final class RTSGroupAttackManager {
         state.replanTicks = 0;
         state.lastApproachDestination = null;
         distributeTargets(state, attackers, candidates, true);
+    }
+
+    /** Frontage needs a live formation and no rider (cavalry keeps its runs). */
+    private static boolean frontageEligible(UUID groupId, List<AbstractRecruitEntity> attackers) {
+        if (FormationRuntime.formationMemberCount(groupId) <= 0) return false;
+        for (AbstractRecruitEntity attacker : attackers) {
+            if (CavalryTacticalController.eligible(attacker) || attacker.getVehicle() != null) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Frontage targeting: each man fights the nearest enemy inside the leash of his own slot
+     * (front-rank men with the full leash, deeper men only against an enemy right at them).
+     * Ranged men keep their reach. Men with no enemy in reach drop their lease and stay in
+     * place. Returns the number of men in contact.
+     */
+    private static int retargetFrontage(UUID groupId, List<AbstractRecruitEntity> attackers,
+                                        List<LivingEntity> candidates, Map<UUID, Integer> locked) {
+        java.util.Set<UUID> front = FormationRuntime.frontRank(groupId);
+        int inContact = 0;
+        for (AbstractRecruitEntity attacker : attackers) {
+            TacticalCombatManager.applyMode(attacker);
+            if (explicitRanged(attacker) || TacticalCombatManager.ranged(attacker)) {
+                LivingEntity nearest = nearestValidTarget(attacker, candidates);
+                if (nearest != null && maintainPersistentAttack(attacker, nearest, groupId)) {
+                    if (locked != null) locked.put(attacker.getUUID(), nearest.getId());
+                }
+                continue;
+            }
+            Vec3 slot = FormationRuntime.slotPosition(groupId, attacker.getUUID());
+            if (slot == null) slot = attacker.position();
+            double reach = front.contains(attacker.getUUID()) ? FrontageCombat.LEASH : FrontageCombat.LEASH * 0.6D;
+            LivingEntity best = null;
+            double bestSq = reach * reach;
+            for (LivingEntity candidate : candidates) {
+                if (!validTarget(attacker, candidate)) continue;
+                double dx = candidate.getX() - slot.x, dz = candidate.getZ() - slot.z;
+                double d = dx * dx + dz * dz;
+                if (d <= bestSq) { bestSq = d; best = candidate; }
+            }
+            if (best != null) {
+                TacticalCombatManager.lock(attacker, groupId, best);
+                if (attacker.getTarget() != best) attacker.setTarget(best);
+                if (locked != null) locked.put(attacker.getUUID(), best.getId());
+                inContact++;
+            } else {
+                TacticalCombatManager.lock(attacker, groupId, null);
+                if (attacker.getTarget() != null) attacker.setTarget(null);
+                if (locked != null) locked.remove(attacker.getUUID());
+            }
+        }
+        return inContact;
+    }
+
+    /** Engage is not a chase: beyond this gap the line stops advancing and holds. */
+    private static final double FRONTAGE_ADVANCE_LIMIT = 16.0D;
+    private static final double FRONTAGE_ADVANCE_STEP = 6.0D;
+
+    /**
+     * Bounded local advance toward an enemy just out of reach. Returns false when the enemy is
+     * beyond {@link #FRONTAGE_ADVANCE_LIMIT} (the order ends in Hold instead of a chase).
+     */
+    private static boolean advanceLocally(UUID groupId, List<AbstractRecruitEntity> attackers,
+                                          List<LivingEntity> candidates, int cooldown) {
+        double gap = formationEdgeGap(attackers, candidates);
+        if (!Double.isFinite(gap) || gap > FRONTAGE_ADVANCE_LIMIT) return false;
+        if (cooldown > 0 || gap <= FrontageCombat.LEASH * 0.5D) return true;
+        Vec3 own = FormationRuntime.formationCenter(groupId);
+        Vec3 enemy = averagePosition(candidates);
+        if (own == null || enemy == null) return true;
+        Vec3 direction = new Vec3(enemy.x - own.x, 0.0D, enemy.z - own.z);
+        if (direction.lengthSqr() < 1.0E-4D) return true;
+        double step = Math.min(FRONTAGE_ADVANCE_STEP, Math.max(1.0D, gap - 2.0D));
+        faceFormationToward(groupId, attackers, candidates);
+        FormationRuntime.retargetFormationImmediately(groupId, own.add(direction.normalize().scale(step)));
+        return true;
+    }
+
+    /** End an engagement in Hold where the line stands. */
+    private static void holdAfterEngagement(UUID groupId, ServerPlayer sender, String message) {
+        cancel(List.of(groupId));
+        FormationRuntime.haltFormation(groupId);
+        ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.record(groupId,
+                ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.HOLD);
+        if (sender != null) sender.displayClientMessage(Component.literal(message), true);
     }
 
     private static void faceFormationToward(
@@ -1113,6 +1251,8 @@ public final class RTSGroupAttackManager {
         private final int targetEntityId;
         private int remainingTicks;
         private int facingTicks;
+        private boolean frontage;
+        private int advanceCooldown;
         private final long moveUnlockedAt;
 
         private SingleTargetState(ServerPlayer sender, UUID sourceGroupId, int targetEntityId,
@@ -1140,6 +1280,8 @@ public final class RTSGroupAttackManager {
         private ApproachKind approachKind = ApproachKind.DIRECT;
         private Vec3 lastApproachDestination;
         private UUID wedgeLeader;
+        private boolean frontage;
+        private int advanceCooldown;
         private final Map<UUID, Integer> lockedTargets = new HashMap<>();
 
         private AttackState(

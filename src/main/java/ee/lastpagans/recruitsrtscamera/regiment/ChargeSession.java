@@ -40,7 +40,6 @@ public final class ChargeSession {
     private double impactBudget = 1.0D;
     private int impacts;
     private long endedAt = Long.MIN_VALUE;
-    private final Set<UUID> shockedGroups = new HashSet<>();
 
     public ChargeSession(long id, UUID attacker, UUID target, long now) {
         this.id = id;
@@ -125,12 +124,6 @@ public final class ChargeSession {
         impactBudget *= 0.82D;
         impacts++;
         return available;
-    }
-
-    /** The grouped morale shock for this victim regiment, at most once per session. */
-    public boolean claimShock(UUID victimGroup) {
-        return victimGroup != null && (phase == Phase.CONTACT || phase == Phase.ACCELERATING)
-                && shockedGroups.add(victimGroup);
     }
 
     /** A braced defence or failed impact strips momentum. */

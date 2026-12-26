@@ -178,6 +178,21 @@ public final class CommanderOverlay {
         boolean overSettings = settingsButtonBounds().contains(mouseX, mouseY);
         boolean overSettingsPopup = settingsMenuOpen && settingsPopupBounds().contains(mouseX, mouseY);
 
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && action == GLFW.GLFW_PRESS) {
+            CommanderUiRegistry.Element drill = CommanderUiRegistry.hit(mouseX, mouseY, null,
+                    id -> id.equals(CommanderUiElementIds.HOVER_DRILL_START) || id.equals(CommanderUiElementIds.HOVER_DRILL_REST)
+                            || id.equals(CommanderUiElementIds.HOVER_DRILL_STOP));
+            if (drill != null && drill.contextId() != null) {
+                int request = switch (drill.id()) {
+                    case CommanderUiElementIds.HOVER_DRILL_START -> ee.lastpagans.recruitsrtscamera.network.DrillRequestPacket.DRILL;
+                    case CommanderUiElementIds.HOVER_DRILL_REST -> ee.lastpagans.recruitsrtscamera.network.DrillRequestPacket.REST;
+                    default -> ee.lastpagans.recruitsrtscamera.network.DrillRequestPacket.STOP;
+                };
+                ee.lastpagans.recruitsrtscamera.network.RTSCameraNetwork.CHANNEL.sendToServer(
+                        new ee.lastpagans.recruitsrtscamera.network.DrillRequestPacket(drill.contextId(), request));
+                return true;
+            }
+        }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && action == GLFW.GLFW_PRESS && overSettings) {
             settingsMenuOpen = !settingsMenuOpen;
             return true;
@@ -559,8 +574,8 @@ public final class CommanderOverlay {
         int conditionRows = 3 + (ammoRow ? 1 : 0);
         int rowStep = HOVER_STAT_BAR_HEIGHT + HOVER_STAT_ROW_GAP;
         List<String> reasons = battle == null ? List.of() : reasonLines(battle);
-        // Encumbrance, Food per man, Experience and the single Officer line: 10 px each.
-        int managementLines = 4;
+        // Encumbrance, Food per man, Experience, the single Officer line and Drill: 10 px each.
+        int managementLines = 5;
         int panelHeight = 18 + 11 + conditionRows * rowStep + 11 + Capability.values().length * rowStep
                 + 6 + managementLines * 10 + reasons.size() * 10 + 8;
         int x = Math.max(6, virtualGuiWidth() - HOVER_STATS_WIDTH - 8);
@@ -598,9 +613,12 @@ public final class CommanderOverlay {
             float morale = battle.morale();
             String[] t = conditionRow(graphics, CommanderUiElementIds.COND_MORALE, hovered.groupId(), left, rowY,
                     "Morale", morale, 100.0F, Integer.toString(Math.round(morale)),
-                    morale < 25.0F ? 0xFFD35B42 : morale < 50.0F ? 0xFFD7A84C : 0xFF6EA86A,
+                    morale < ee.lastpagans.recruitsrtscamera.regiment.MoraleMath.ROUT + 5.0F ? 0xFFD35B42
+                            : morale < ee.lastpagans.recruitsrtscamera.regiment.MoraleMath.WAVER_EXIT ? 0xFFD7A84C : 0xFF6EA86A,
                     new String[]{"Morale", "Willingness to keep fighting (native Recruit morale, 0-100).",
-                            "Shocks are reduced by Resolve; routs below 4 (8 for archers caught in melee).",
+                            String.format(java.util.Locale.ROOT, "Shocks are reduced by each man's Resolve; wavers below %.0f, routs below %.0f (%.0f for archers caught in melee).",
+                                    ee.lastpagans.recruitsrtscamera.regiment.MoraleMath.WAVER_ENTER, ee.lastpagans.recruitsrtscamera.regiment.MoraleMath.ROUT,
+                                    ee.lastpagans.recruitsrtscamera.regiment.MoraleMath.ROUT_TRAPPED_MISSILE),
                             "State: " + moraleStateName(battle.moraleState())}, mouseX, mouseY);
             if (t != null) tooltip = t;
             rowY += rowStep;
@@ -704,6 +722,9 @@ public final class CommanderOverlay {
             if (full != null) tooltip = new String[]{full};
         }
         rowY += 10;
+        String[] drillTip = renderDrillLine(graphics, hovered.groupId(), battle, left, rowY, panel.width() - 16, mouseX, mouseY);
+        if (drillTip != null) tooltip = drillTip;
+        rowY += 10;
         if (!reasons.isEmpty()) {
             CommanderUiRegistry.record(CommanderUiElementIds.HOVER_REASONS, hovered.groupId(),
                     left, rowY, panel.width() - 16, reasons.size() * 10, Float.NaN);
@@ -731,6 +752,50 @@ public final class CommanderOverlay {
         if (field == InspectionPolicy.Field.OFFICER && battle.officer() == null) return;
         frameInspectionGroup = groupId;
         frameInspectionField = field;
+    }
+
+    /** Drill / rest status from the server snapshot. Pure text, testable. */
+    static String drillStatusText(GroupBattleSnapshot battle) {
+        if (battle == null) return "Drill: —";
+        String reason = ee.lastpagans.recruitsrtscamera.regiment.DrillStatus.text(battle.activityReason());
+        return switch (battle.activity()) {
+            case GroupBattleSnapshot.ACTIVITY_DRILLING -> "Drilling";
+            case GroupBattleSnapshot.ACTIVITY_RESTING -> "Resting";
+            case GroupBattleSnapshot.ACTIVITY_DRILL_PAUSED -> "Paused: " + reason;
+            default -> battle.activityReason() == 0 || battle.activityReason()
+                    == ee.lastpagans.recruitsrtscamera.regiment.DrillStatus.STOPPED ? "Idle" : "Cannot train: " + reason;
+        };
+    }
+
+    /**
+     * One compact Drill line outside the command bar: status, then small actions. Not an order;
+     * clicking sends a request the server validates.
+     */
+    private static String[] renderDrillLine(GuiGraphics graphics, UUID groupId, GroupBattleSnapshot battle,
+                                            int left, int y, int width, int mouseX, int mouseY) {
+        String status = drillStatusText(battle);
+        boolean active = battle != null && battle.activity() != GroupBattleSnapshot.ACTIVITY_IDLE;
+        String[] actions = battle == null ? new String[0] : active ? new String[]{"[Stop]"} : new String[]{"[Rest]", "[Drill]"};
+        String[] ids = active ? new String[]{CommanderUiElementIds.HOVER_DRILL_STOP}
+                : new String[]{CommanderUiElementIds.HOVER_DRILL_REST, CommanderUiElementIds.HOVER_DRILL_START};
+        int x = left + width;
+        for (int i = 0; i < actions.length; i++) {
+            int w = MC.font.width(actions[i]);
+            x -= w;
+            boolean hover = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + 9;
+            CommanderUiRegistry.record(ids[i], groupId, x, y, w, 9, Float.NaN);
+            graphics.drawString(MC.font, actions[i], x, y, hover ? 0xFFFFE8AC : GOLD, false);
+            x -= 4;
+        }
+        CommanderUiRegistry.record(CommanderUiElementIds.HOVER_DRILL_STATUS, groupId, left, y, Math.max(1, x - left), 9, Float.NaN);
+        int color = status.startsWith("Cannot") || status.startsWith("Paused") ? 0xFFE0B070
+                : status.equals("Idle") || battle == null ? MUTED : 0xFF6EA86A;
+        drawTrimmed(graphics, status, left, y, Math.max(1, x - left), color);
+        if (RTSCommandFacade.commandCursor() && mouseX >= left && mouseX < x && mouseY >= y && mouseY < y + 9) {
+            return new String[]{status, "Drill: the assigned officer trains the regiment at an authorized training ground.",
+                    "Rest: deliberate rest at an authorized camp restores morale. Any battle order ends either."};
+        }
+        return null;
     }
 
     static String officerLine(GroupBattleSnapshot battle) {
@@ -793,7 +858,8 @@ public final class CommanderOverlay {
         }
         return new String[]{capability.displayName() + ": " + Math.round(value.value()), capability.description(),
                 "Base " + signed(value.base()) + "   Training " + signed(value.training()),
-                "Equipment " + signed(value.equipment()) + "   Condition " + signed(value.condition())};
+                "Equipment " + signed(value.equipment()) + "   Condition " + signed(value.condition()),
+                "Officer command " + signed(value.command()) + " (temporary, while he is present)"};
     }
 
     private static String signed(double value) {
@@ -807,7 +873,11 @@ public final class CommanderOverlay {
         if ((r & GroupBattleSnapshot.REASON_ROUTED) != 0) lines.add("Routing: will not obey until rallied");
         if ((r & GroupBattleSnapshot.REASON_WITHDRAWING) != 0) lines.add("Withdrawing: will rally, then hold");
         if ((r & GroupBattleSnapshot.REASON_RALLYING) != 0) lines.add("Rallying: re-forming the line");
-        if ((r & GroupBattleSnapshot.REASON_WAVERING) != 0) lines.add("Wavering: morale is low");
+        if ((r & GroupBattleSnapshot.REASON_WAVERING) != 0) lines.add("Wavering: will not charge, ranks loosen");
+        if ((r & GroupBattleSnapshot.REASON_FLANKED) != 0) lines.add("Pressed on the flank or rear");
+        if ((r & GroupBattleSnapshot.REASON_OUTNUMBERED) != 0) lines.add("Outnumbered");
+        if ((r & GroupBattleSnapshot.REASON_UNDER_FIRE) != 0) lines.add("Under fire");
+        if ((r & GroupBattleSnapshot.REASON_ISOLATED) != 0) lines.add("Men cut off from the body");
         if ((r & GroupBattleSnapshot.REASON_CHARGING) != 0) lines.add("Charging");
         if ((r & GroupBattleSnapshot.REASON_CHARGE_FAILED) != 0) lines.add("Charge stalled against a braced front");
         if ((r & GroupBattleSnapshot.REASON_SHOCKED) != 0) lines.add("Shaken by a recent shock");
