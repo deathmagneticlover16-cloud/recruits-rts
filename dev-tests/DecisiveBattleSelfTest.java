@@ -1,5 +1,6 @@
 import ee.lastpagans.recruitsrtscamera.api.officer.MilitaryDomain;
-import ee.lastpagans.recruitsrtscamera.api.training.LocalTrainingGrounds;
+import ee.lastpagans.recruitsrtscamera.api.training.TrainingAuthority;
+import ee.lastpagans.recruitsrtscamera.api.training.TrainingStartResult;
 import ee.lastpagans.recruitsrtscamera.api.training.TrainingActivity;
 import ee.lastpagans.recruitsrtscamera.api.training.TrainingGroundDecision;
 import ee.lastpagans.recruitsrtscamera.api.training.TrainingGroundIntegration;
@@ -38,7 +39,7 @@ public final class DecisiveBattleSelfTest {
         charge();
         cohesion();
         provider();
-        localGrounds();
+        modifiers();
         System.out.println("DecisiveBattleSelfTest passed " + checks + " checks");
     }
 
@@ -178,71 +179,110 @@ public final class DecisiveBattleSelfTest {
                 x, 64, 0, participants, activity, 100L);
     }
 
-    /** A mock provider: one 32x32 ground, capacity 40, atomic reservations, counted releases. */
+    /** A mock Settlements provider: it owns capacity and starts sessions through its authority. */
     private static final class MockProvider implements TrainingGroundProvider {
         int reserved, releases;
         final List<String> tokens = new ArrayList<>();
         boolean explode;
         @Override public int schemaVersion() { return TrainingGroundIntegration.SCHEMA_VERSION; }
-        @Override public TrainingGroundDecision reserve(TrainingGroundRequest r) {
-            if (explode) throw new IllegalStateException("boom");
-            if (reserved + r.participants() > 40) return new TrainingGroundDecision.Denied("full", "Full.");
+
+        /** Provider-side reservation (Settlements' own business, not an RTS call). */
+        TrainingGroundLease reserve(TrainingGroundRequest r) {
+            if (reserved + r.participants() > 40) return null;
             reserved += r.participants();
             String token = "mock-" + tokens.size();
             tokens.add(token);
-            return new TrainingGroundDecision.Granted(lease(token, r));
+            return lease(token, r);
         }
         @Override public TrainingGroundDecision renew(TrainingGroundLease lease, TrainingGroundRequest r) {
+            if (explode) throw new IllegalStateException("boom");
             return new TrainingGroundDecision.Granted(lease(lease.token(), r));
         }
         @Override public void release(String token) { if (tokens.remove(token)) releases++; }
-        private TrainingGroundLease lease(String token, TrainingGroundRequest r) {
+        TrainingGroundLease lease(String token, TrainingGroundRequest r) {
             return new TrainingGroundLease("field-1", "town-1", r.dimension(), new TrainingGroundLease.Region(-16, 60, -16, 16, 80, 16),
                     40, r.participants(), token, 1L, r.gameTime() + 2400L, EnumSet.of(TrainingActivity.DRILL, TrainingActivity.REST), 1.0);
         }
     }
 
+    /** Records what RTS was asked to run, standing in for DrillService. */
+    private static final class RecordingExecutor implements TrainingGroundIntegration.SessionExecutor {
+        final List<UUID> begun = new ArrayList<>();
+        @Override public TrainingStartResult begin(UUID g, TrainingActivity a, TrainingGroundLease l) {
+            begun.add(g);
+            return TrainingStartResult.ok();
+        }
+        @Override public boolean end(UUID g) { return begun.remove(g); }
+        @Override public boolean active(UUID g) { return begun.contains(g); }
+    }
+
     private static void provider() {
         TrainingGroundIntegration.resetForTests();
+        RecordingExecutor executor = new RecordingExecutor();
+        TrainingGroundIntegration.installExecutor(executor);
         TrainingGroundIntegration.configure("settlements", id -> id.equals("settlements"));
         MockProvider mock = new MockProvider();
         TrainingGroundIntegration.openRegistrationForTests();
-        truth(!TrainingGroundIntegration.register("impostor", mock), "only the trusted provider may register");
+        truth(TrainingGroundIntegration.register("impostor", mock) == null, "only the trusted provider may register");
         TrainingGroundIntegration.closeRegistration();
-        truth(!TrainingGroundIntegration.register("settlements", mock), "registration after the window is refused");
+        truth(TrainingGroundIntegration.register("settlements", mock) == null, "registration after the window is refused");
         TrainingGroundIntegration.openRegistrationForTests();
-        truth(TrainingGroundIntegration.register("settlements", mock), "trusted provider registers in the window");
-        truth(!TrainingGroundIntegration.register("settlements", new MockProvider()), "a second provider is refused");
-        TrainingGroundDecision a = TrainingGroundIntegration.reserve(request(30, TrainingActivity.DRILL, 0));
-        truth(a instanceof TrainingGroundDecision.Granted, "first regiment is granted");
-        TrainingGroundDecision b = TrainingGroundIntegration.reserve(request(30, TrainingActivity.DRILL, 0));
-        truth(b instanceof TrainingGroundDecision.Denied, "capacity is never over-committed");
-        TrainingGroundDecision outside = TrainingGroundIntegration.reserve(request(5, TrainingActivity.DRILL, 500));
-        truth(outside instanceof TrainingGroundDecision.Denied, "a lease that does not contain the regiment is rejected");
-        String token = ((TrainingGroundDecision.Granted) a).lease().token();
-        TrainingGroundIntegration.release(token);
-        TrainingGroundIntegration.release(token);
+        TrainingAuthority authority = TrainingGroundIntegration.register("settlements", mock);
+        truth(authority != null, "trusted provider registers in the window and receives the authority");
+        truth(TrainingGroundIntegration.register("settlements", new MockProvider()) == null, "a second provider is refused");
+
+        TrainingGroundRequest req = request(30, TrainingActivity.DRILL, 0);
+        TrainingGroundLease lease = mock.reserve(req);
+        truth(TrainingGroundIntegration.validateForStart(lease, req) == null, "a well-formed provider lease validates");
+        truth(mock.reserve(request(30, TrainingActivity.DRILL, 0)) == null, "the provider never over-commits its capacity");
+        truth("regiment outside region".equals(TrainingGroundIntegration.validateForStart(lease, request(30, TrainingActivity.DRILL, 500))),
+                "a lease that does not contain the regiment is rejected");
+        truth("activity".equals(TrainingGroundIntegration.validateForStart(
+                new TrainingGroundLease("f", null, "minecraft:overworld", lease.region(), 40, 30, "t", 1L, 2000L,
+                        EnumSet.of(TrainingActivity.DRILL), 1.0), request(30, TrainingActivity.REST, 0))),
+                "a drill-only lease cannot start rest");
+        UUID group = UUID.randomUUID();
+        truth(authority.begin(group, TrainingActivity.DRILL, lease).started() && authority.active(group),
+                "only the provider's authority starts a session");
+        truth(authority.end(group) && !authority.active(group), "the provider can end its session");
+
+        TrainingGroundIntegration.release(lease.token());
+        TrainingGroundIntegration.release(lease.token());
         eq(mock.releases, 1, "a lease is released once");
         mock.explode = true;
-        truth(TrainingGroundIntegration.reserve(request(5, TrainingActivity.DRILL, 0)) instanceof TrainingGroundDecision.Denied,
+        truth(TrainingGroundIntegration.renew(lease, req) instanceof TrainingGroundDecision.Denied,
                 "a throwing provider fails closed");
+
         TrainingGroundIntegration.resetForTests();
-        truth(!TrainingGroundIntegration.available(), "no live provider after reset (standalone mode)");
+        truth(!TrainingGroundIntegration.available(), "no live provider after reset: ordinary training unavailable");
+        truth(!authority.begin(UUID.randomUUID(), TrainingActivity.DRILL, lease).started(),
+                "a stale authority cannot start sessions after its registration is gone");
+        TrainingGroundIntegration.installExecutor(null);
     }
 
-    private static void localGrounds() {
-        LocalTrainingGrounds local = new LocalTrainingGrounds();
-        List<LocalTrainingGrounds.Ground> grounds = List.of(new LocalTrainingGrounds.Ground("yard", "minecraft:overworld",
-                new TrainingGroundLease.Region(-10, 60, -10, 10, 80, 10), 20, Set.of(TrainingActivity.DRILL)));
-        TrainingGroundDecision first = local.reserve(grounds, request(12, TrainingActivity.DRILL, 0));
-        truth(first instanceof TrainingGroundDecision.Granted, "admin ground grants inside its region");
-        truth(local.reserve(grounds, request(12, TrainingActivity.DRILL, 0)) instanceof TrainingGroundDecision.Denied,
-                "admin ground respects capacity");
-        truth(local.reserve(grounds, request(4, TrainingActivity.REST, 0)) instanceof TrainingGroundDecision.Denied,
-                "a drill-only ground refuses rest");
-        eq(local.used("yard"), 12, "capacity accounting");
-        local.release(((TrainingGroundDecision.Granted) first).lease().token());
-        eq(local.used("yard"), 0, "release frees capacity");
+    private static void modifiers() {
+        ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect plus =
+                ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect.flat(
+                        ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierStat.MELEE_SKILL, 12.0);
+        truth(plus.describe().equals("+12 Melee Skill") && plus.beneficial(), "flat additions show as rating points");
+        ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect shock =
+                ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect.percent(
+                        ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierStat.INCOMING_MORALE_SHOCK, -15.0, true);
+        truth(shock.describe().equals("-15% Incoming Morale Shock") && shock.beneficial(),
+                "percentages are marked and benefit is explicit, not inferred from the sign");
+        var empty = ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier.whole("officer_presence",
+                List.of(ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect.flat(
+                        ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierStat.RESOLVE, 0.0)));
+        truth(!empty.active(), "an ordinary officer with no command term shows no icon");
+        var mixed = ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier.whole("x", List.of(plus,
+                ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect.flat(
+                        ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierStat.MOBILITY, -5.0)));
+        truth(mixed.polarity() == ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier.Polarity.MIXED, "mixed classification");
+        for (var definition : ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierCatalog.all()) {
+            truth(definition.icon().startsWith("minecraft:"), "modifier icons are vanilla items");
+        }
+        eq(ee.lastpagans.recruitsrtscamera.battle.BattleMechanicsManager.STANDARD_RESISTANCE, 0.85,
+                "standard bearer shows the existing 15% resistance");
     }
 
     private static void truth(boolean condition, String message) {

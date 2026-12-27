@@ -1,5 +1,13 @@
 package ee.lastpagans.recruitsrtscamera.network;
 
+import ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier;
+import ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierCatalog;
+import ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect;
+import ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierKind;
+import ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierStat;
+import java.util.ArrayList;
+import java.util.List;
+
 import ee.lastpagans.recruitsrtscamera.battle.GroupBattleSnapshot;
 import ee.lastpagans.recruitsrtscamera.client.ClientBattleState;
 import ee.lastpagans.recruitsrtscamera.regiment.Capability;
@@ -15,13 +23,14 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * Owner-only regiment snapshot (protocol rts-camera-170). Sent by BattleMechanicsManager only to
+ * Owner-only regiment snapshot (protocol rts-camera-171). Sent by BattleMechanicsManager only to
  * the owning player; enemy players never receive another player's capabilities, training or
  * officer data.
  */
 public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
     public static final int MAX_GROUPS = 128;
     private static final int MAX_NAME = 64;
+    private static final int MAX_MODIFIER_ID = 32;
 
     public BattleStateSyncPacket {
         groups = Map.copyOf(groups);
@@ -64,8 +73,19 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
             buffer.writeByte(s.order());
             buffer.writeByte(s.chargePhase());
             buffer.writeVarInt(s.reasons());
-            buffer.writeByte(s.activity());
-            buffer.writeByte(s.activityReason());
+            buffer.writeByte(s.modifiers().size());
+            for (ActiveModifier modifier : s.modifiers()) {
+                buffer.writeUtf(modifier.id(), MAX_MODIFIER_ID);
+                buffer.writeVarInt(modifier.covered());
+                buffer.writeVarInt(modifier.strength());
+                buffer.writeByte(modifier.effects().size());
+                for (ModifierEffect effect : modifier.effects()) {
+                    buffer.writeByte(effect.stat().ordinal());
+                    buffer.writeByte(effect.kind().ordinal());
+                    buffer.writeFloat((float) effect.value());
+                    buffer.writeBoolean(effect.beneficial());
+                }
+            }
             GroupBattleSnapshot.OfficerView officer = s.officer();
             buffer.writeBoolean(officer != null);
             if (officer != null) {
@@ -117,8 +137,24 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
             int order = buffer.readByte();
             int chargePhase = buffer.readByte();
             int reasons = buffer.readVarInt();
-            int activity = buffer.readByte();
-            int activityReason = buffer.readByte();
+            int modifierCount = Math.max(0, Math.min(ModifierCatalog.MAX_ACTIVE, buffer.readUnsignedByte()));
+            List<ActiveModifier> modifiers = new ArrayList<>(modifierCount);
+            for (int m = 0; m < modifierCount; m++) {
+                String modifierId = buffer.readUtf(MAX_MODIFIER_ID);
+                int covered = buffer.readVarInt();
+                int strength = buffer.readVarInt();
+                int effectCount = Math.max(0, Math.min(ActiveModifier.MAX_EFFECTS, buffer.readUnsignedByte()));
+                List<ModifierEffect> effects = new ArrayList<>(effectCount);
+                for (int e = 0; e < effectCount; e++) {
+                    ModifierStat stat = ModifierStat.fromWire(buffer.readUnsignedByte());
+                    ModifierKind kind = ModifierKind.fromWire(buffer.readUnsignedByte());
+                    float value = buffer.readFloat();
+                    boolean beneficial = buffer.readBoolean();
+                    if (stat != null) effects.add(new ModifierEffect(stat, kind, finite(value), beneficial));
+                }
+                // Unknown sources (newer server) are dropped rather than drawn as blank icons.
+                if (ModifierCatalog.get(modifierId) != null) modifiers.add(new ActiveModifier(modifierId, effects, covered, strength));
+            }
             GroupBattleSnapshot.OfficerView officer = null;
             if (buffer.readBoolean()) {
                 UUID officerId = buffer.readUUID();
@@ -127,7 +163,7 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
             }
             groups.put(id, new GroupBattleSnapshot(current, baseline, routed, morale, moraleState, cohesion,
                     exhaustion, ammo, missileShare, capabilities, weight, capacity, ratio, encumbrance, food,
-                    experience, order, chargePhase, reasons, activity, activityReason, officer));
+                    experience, order, chargePhase, reasons, modifiers, officer));
         }
         return new BattleStateSyncPacket(groups);
     }

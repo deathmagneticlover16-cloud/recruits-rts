@@ -1,28 +1,29 @@
 package ee.lastpagans.recruitsrtscamera.api.training;
 
-import java.util.HashMap;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
- * The single, versioned, server-only training-location authorization boundary.
+ * The single, versioned, server-only training authorization boundary (API 2).
  *
  * <ul>
- *   <li>One provider, registered only by the configured trusted mod id, only if that mod is
- *       really loaded, and only before the registration window closes (server start).</li>
+ *   <li>Ordinary training and deliberate rest exist only through the one provider, registered
+ *       only by the configured trusted mod id, only if that mod is really loaded, and only before
+ *       the registration window closes (server start). Registration returns the
+ *       {@link TrainingAuthority} that alone can start sessions.</li>
+ *   <li>Without a provider there is no ordinary training: no standalone grounds, no field drill,
+ *       no player-facing fallback. (Administrator debug commands remain for testing.)</li>
  *   <li>Every lease is validated (schema, ids, dimension, bounded region and capacity, expiry,
- *       activity). Invalid answers are refused, never clamped into validity.</li>
- *   <li>Calls are rate-limited per regiment; provider exceptions become denials, so a broken
- *       provider can neither crash nor stall the server tick, and never falls back to
- *       unrestricted standalone drilling.</li>
+ *       activity). Invalid leases are refused, never clamped into validity.</li>
+ *   <li>Provider exceptions become denials, so a broken provider can neither crash nor stall
+ *       the server tick.</li>
  * </ul>
  *
  * Pure Java: no Minecraft classes, unit-testable, server thread only.
  */
 public final class TrainingGroundIntegration {
-    public static final int API_VERSION = 1;
+    public static final int API_VERSION = 2;
     public static final int SCHEMA_VERSION = 1;
     public static final int MAX_REGION_EXTENT = 256;
     public static final int MAX_REGION_HEIGHT = 96;
@@ -35,11 +36,30 @@ public final class TrainingGroundIntegration {
     private static Predicate<String> modVerifier = id -> false;
     private static boolean windowOpen = true;
     private static Registration active;
-    private static final Map<UUID, Long> LAST_CALL = new HashMap<>();
+    private static SessionExecutor executor = SessionExecutor.NONE;
     private static long failures;
     private static String lastError;
 
     private record Registration(String modId, TrainingGroundProvider provider) { }
+
+    /** RTS's side of the boundary: runs sessions the provider starts. Installed by RTS at init. */
+    public interface SessionExecutor {
+        TrainingStartResult begin(UUID groupId, TrainingActivity activity, TrainingGroundLease lease);
+        boolean end(UUID groupId);
+        boolean active(UUID groupId);
+
+        SessionExecutor NONE = new SessionExecutor() {
+            @Override public TrainingStartResult begin(UUID g, TrainingActivity a, TrainingGroundLease l) {
+                return TrainingStartResult.refused("disabled", "RTS training executor not installed");
+            }
+            @Override public boolean end(UUID g) { return false; }
+            @Override public boolean active(UUID g) { return false; }
+        };
+    }
+
+    public static void installExecutor(SessionExecutor sessions) { executor = sessions == null ? SessionExecutor.NONE : sessions; }
+    static SessionExecutor executor() { return executor; }
+    static boolean current(Object registration) { return registration != null && registration == active; }
 
     private TrainingGroundIntegration() { }
 
@@ -53,39 +73,28 @@ public final class TrainingGroundIntegration {
     public static void openRegistrationForTests() { windowOpen = true; }
 
     /**
-     * Register the provider. Refused unless {@code modId} is the configured trusted provider,
-     * that mod is loaded, the provider speaks this schema and the window is still open.
+     * Register the provider. Refused (null) unless {@code modId} is the configured trusted
+     * provider, that mod is loaded, the provider speaks this schema and the window is still open.
+     *
+     * @return the authority that starts and ends sessions, or null when refused
      */
-    public static boolean register(String modId, TrainingGroundProvider provider) {
-        if (!windowOpen || modId == null || provider == null || !ID.matcher(modId).matches()) return false;
-        if (!modId.equals(trustedModId) || !modVerifier.test(modId)) return false;
+    public static TrainingAuthority register(String modId, TrainingGroundProvider provider) {
+        if (!windowOpen || modId == null || provider == null || !ID.matcher(modId).matches()) return null;
+        if (!modId.equals(trustedModId) || !modVerifier.test(modId)) return null;
         int schema;
-        try { schema = provider.schemaVersion(); } catch (Throwable t) { return false; }
-        if (schema != SCHEMA_VERSION) return false;
+        try { schema = provider.schemaVersion(); } catch (Throwable t) { return null; }
+        if (schema != SCHEMA_VERSION) return null;
         // First registration wins: a later call (even claiming the same mod id) cannot replace it.
-        if (active != null) return false;
-        active = new Registration(modId, provider);
-        return true;
+        if (active != null) return null;
+        Registration registration = new Registration(modId, provider);
+        active = registration;
+        return new TrainingAuthority(registration);
     }
 
     public static boolean available() { return active != null; }
     public static String providerModId() { return active == null ? null : active.modId(); }
     public static long failures() { return failures; }
     public static String lastError() { return lastError; }
-
-    public static TrainingGroundDecision reserve(TrainingGroundRequest request) {
-        Registration registration = active;
-        if (registration == null) return new TrainingGroundDecision.Denied("no_provider", "No training-ground provider.");
-        if (request == null) return new TrainingGroundDecision.Denied("invalid", "Invalid request.");
-        if (throttled(request.groupId(), request.gameTime())) return new TrainingGroundDecision.Denied("busy", "Try again in a moment.");
-        TrainingGroundDecision decision;
-        try {
-            decision = registration.provider().reserve(request);
-        } catch (Throwable failure) {
-            return fail(failure);
-        }
-        return check(decision, request);
-    }
 
     public static TrainingGroundDecision renew(TrainingGroundLease lease, TrainingGroundRequest current) {
         Registration registration = active;
@@ -116,31 +125,15 @@ public final class TrainingGroundIntegration {
         }
     }
 
-    public static java.util.Collection<String> activeTokens() {
-        Registration registration = active;
-        if (registration == null) return java.util.List.of();
-        try {
-            java.util.Collection<String> tokens = registration.provider().activeTokens();
-            return tokens == null ? java.util.List.of() : java.util.List.copyOf(tokens);
-        } catch (Throwable failure) {
-            fail(failure);
-            return java.util.List.of();
-        }
-    }
-
     private static TrainingGroundDecision fail(Throwable failure) {
         failures++;
         lastError = failure.getClass().getSimpleName();
         return new TrainingGroundDecision.Denied("provider_error", "Training-ground provider failed.");
     }
 
-    private static boolean throttled(UUID group, long now) {
-        if (group == null) return true;
-        Long last = LAST_CALL.get(group);
-        if (last != null && now - last < MIN_CALL_INTERVAL_TICKS && now >= last) return true;
-        if (LAST_CALL.size() > 4096) LAST_CALL.clear();
-        LAST_CALL.put(group, now);
-        return false;
+    /** Validate a lease the provider hands to {@link TrainingAuthority#begin}. */
+    public static String validateForStart(TrainingGroundLease lease, TrainingGroundRequest request) {
+        return validate(lease, request);
     }
 
     static TrainingGroundDecision check(TrainingGroundDecision decision, TrainingGroundRequest request) {
@@ -187,7 +180,6 @@ public final class TrainingGroundIntegration {
     public static void resetForTests() {
         active = null;
         windowOpen = true;
-        LAST_CALL.clear();
         failures = 0;
         lastError = null;
         trustedModId = "settlements";

@@ -827,7 +827,7 @@ require(cavalry_combat, "equippedMeleeDamage", "cavalry impact must include its 
 require(cavalry_combat, "state.lastSpeed", "cavalry impact must scale from measured travel speed")
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/ChargeSession.java"), "genuineAdvance", "charge momentum must come only from a measured genuine advance")
 require(stat_service, "movementPenalty /= 1.75D", "mounted carried weight impact must be 1.75x lower")
-require(network, 'PROTOCOL = "rts-camera-170"', "command term, drill activity and drill requests require protocol 170")
+require(network, 'PROTOCOL = "rts-camera-171"', "modifier row in the regiment snapshot requires protocol 171")
 require(pathfinder, "supportedRiseAhead", "mounted movement needs an early collision-backed rise probe")
 require(steering, "Math.max(current.y, 0.52D)",
         "local mounted steering must actively lift over a verified one-block rise")
@@ -1230,9 +1230,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.27.0-server.1", "semantic version must be updated")
-require(controller, "0.27.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.27.0-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.28.0-server.1", "semantic version must be updated")
+require(controller, "0.28.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.28.0-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1312,10 +1312,22 @@ forbid(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/ChargeImpa
 officer_service = source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/OfficerService.java")
 forbid(officer_service, "PASSIVE_TRAIN", "no passive officer training")
 require(officer_service, "commandContribution(", "officer command term is computed live, never stored")
-require(source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/DrillService.java"), "TrainingGroundIntegration.reserve(",
-        "drill must reserve provider capacity when a provider exists")
-require(source("src/main/java/ee/lastpagans/recruitsrtscamera/config/RTSServerConfig.java"), 'define("allowFieldDrill", false)',
-        "field drill is disabled by default")
+drill = source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/DrillService.java")
+require(drill, "TrainingGroundIntegration.validateForStart(", "provider leases are validated before a session starts")
+forbid(drill, "ServerPlayer", "RTS never starts ordinary training on a player's request")
+forbid(source("src/main/java/ee/lastpagans/recruitsrtscamera/config/RTSServerConfig.java"), "allowFieldDrill",
+       "unrestricted field drill is removed")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/api/training/TrainingGroundIntegration.java"),
+        "public static TrainingAuthority register(", "only the registered provider receives the training authority")
+overlay_src = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/CommanderOverlay.java")
+forbid(overlay_src, "DrillRequestPacket", "the RTS interface has no training controls")
+forbid(overlay_src, "Cannot train", "the RTS interface shows no training authorization messages")
+require(overlay_src, "renderModifierRow(", "the inspector has a modifier icon row")
+require(overlay_src, "renderModifierTooltip(graphics, modifiers)", "every modifier icon opens one shared tooltip")
+modifier_service = source("src/main/java/ee/lastpagans/recruitsrtscamera/battle/RegimentModifierService.java")
+require(modifier_service, "value.command()", "officer presence reports the real applied command term")
+require(modifier_service, "BattleMechanicsManager.STANDARD_RESISTANCE", "standard bearer reports the real shock resistance")
+require(battle_mgr, "coveredByStandard(member, bearers)", "standard resistance and its display share one rule")
 admin = source("src/main/java/ee/lastpagans/recruitsrtscamera/server/TrainingAdminCommand.java")
 require(admin, "source.hasPermission(3)", "training admin commands require permission level 3")
 require(admin, "LOGGER.info", "training admin commands are logged")
@@ -1323,4 +1335,4 @@ labels = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/Inspection
 forbid(labels, "textBackgroundSeeThrough", "overhead labels have no plates or backgrounds")
 forbid(labels, "textures/gui/inspection", "overhead labels use vanilla icons only")
 require(labels, "case MORALE -> null", "morale labels are text only")
-print("0.27.0-server.1 source contracts passed")
+print("0.28.0-server.1 source contracts passed")

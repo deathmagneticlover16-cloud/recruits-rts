@@ -1,4 +1,4 @@
-# Regiment, combat AI, statistics and officers (0.27.0)
+# Regiment, combat AI, statistics and officers (0.28.0)
 
 This document describes how regiments are evaluated and controlled from 0.25.0-server.1.
 All constants below are **provisional**: they were chosen to be plausible and testable, and
@@ -19,7 +19,7 @@ named here) or exposed in the server config.
 | Movement and target authority | Existing executors (formation runtime, attack manager, cavalry controller) | Unchanged in this overhaul |
 | Charge session | `battle/ChargeManager` using `regiment/ChargeSession` and `regiment/ChargeImpact` | Replaces the `chargeUntil` timer and both old charge damage paths |
 | Encumbrance | `troops/TroopStatService` with `regiment/Encumbrance` | The label thresholds are the movement thresholds |
-| UI snapshot | `battle/GroupBattleSnapshot`, built by `BattleMechanicsManager.snapshot`, sent only to the owner | Protocol `rts-camera-170` |
+| UI snapshot | `battle/GroupBattleSnapshot`, built by `BattleMechanicsManager.snapshot`, sent only to the owner | Protocol `rts-camera-171` |
 | Individual inspection | `server/RegimentInspectionService` (data), `client/RegimentInspectionState` (state), `client/RTSOutlineRegistry` (outlines) | Display only; see `REGIMENT_INSPECTION.md` |
 | Officer origin integration | `api/officer/OfficerIntegration` | See `SETTLEMENTS_INTEGRATION.md` |
 
@@ -112,23 +112,26 @@ Each soldier stores their own training. It persists with the entity through unlo
 - An unloaded officer keeps its assignment.
 - Death, a regiment change or an owner change ends the assignment.
 
-**Drill (explicit, since 0.27.0):** there is no passive training. A regiment trains only in a drill session that its owner starts.
-- The inspector's Drill line, outside the command bar, shows `Drilling`, `Resting`, `Paused: <reason>`, `Idle` or `Cannot train: <reason>`, with small `[Drill]`, `[Rest]` and `[Stop]` actions. These are requests (`DrillRequestPacket`), not battle orders; the server decides.
-- **Start conditions:** drill is enabled; the regiment is present, not routed and not threatened; for Drill, the assigned officer is present within `commandRange` and at least 2 men take part.
-- **Where:** an administrator training ground that contains the regiment; else the trusted Settlements provider's lease (fail closed); else, only if `allowFieldDrill` is true (false by default), the open field.
+**Drill and rest (provider-initiated, since 0.28.0):** there is no passive training, and RTS never authorizes training itself. Ordinary drill and deliberate rest start only when the training provider (Settlements) calls `TrainingAuthority.begin` with a lease it reserved. Without Settlements, ordinary training is unavailable. The RTS interface has no training controls or status, and players get no training messages.
+- **RTS's checks when a session starts:**
+  - drill is enabled;
+  - the regiment is loaded, not routed and not threatened;
+  - for Drill, the assigned officer is present within `commandRange`, with at least 2 men;
+  - the lease validates against the regiment's real dimension, position, strength, activity and expiry.
 - **Revalidated every second:**
-  - stops on any accepted order, rout, combat or threat, officer death or loss, leaving the ground, dimension change or a denied lease renewal;
+  - stops on any accepted order, rout, combat or threat, officer death or loss, leaving the leased region, dimension change, a denied renewal, or the provider ending it;
   - pauses while the officer is away, exhaustion exceeds `drillMaxExhaustion` (resumes 15 below), food is short, or every man is at his ceiling.
-  - A stopped session never restarts by itself.
+  - A stopped session never restarts by itself. Every ended session releases its lease exactly once.
 - **Costs are charged once per 1-minute batch of valid time:** hunger `drillHungerPerMinute` and exhaustion `drillExhaustionPerMinute`.
 - **Accrual per batch:**
   - `ceiling = 45 · relevance(role, cap) · clamp(0.15 + 0.75·domain + 0.10·leadership)`;
   - `rate = 0.25/min · drillTrainingRateScale · relevance · (0.3 + 0.7·domain)`;
   - each batch moves the value asymptotically: `gained = (ceiling − v)·(1 − e^(−rate·minutes/ceiling))`.
-  - With an ordinary officer (expertise 20), foot soldiers reach half of the 14.4 Melee Skill ceiling in about 91 minutes of valid drill (the target band is 60–120 minutes).
-- Training never decreases, and the men keep what they learned if the officer dies.
-- **Rest** at an authorized camp or ground (REST activity) is the only full morale recovery.
+  - With an ordinary officer (expertise 20), foot soldiers reach half of the 14.4 Melee Skill ceiling in about 91 minutes of valid drill.
+- Training never decreases, and men keep what they learned if the officer dies. The Experience row and its per-soldier inspection are unchanged.
+- **Rest** (a provider REST session) is the only full morale recovery.
 - A summary is queued when a session ends (drill) and when a battle ends (battle).
+- **Debug only:** `/rts training start drill|rest` opens an administrator session without a provider, for testing and balancing.
 
 **Role and domain:**
 - A soldier's role is Mounted if riding, Missile if carrying a usable ranged weapon, and Foot otherwise.
@@ -235,6 +238,21 @@ The inspector shows sections in this order:
 3. **Encumbrance, food and experience:** the Light, Moderate, Heavy or Overburdened label, which uses the same thresholds as the speed penalty (0.65, 1.0, 1.5 load ratio; up to 8, 28 and 48% slower), then Food per man, then Experience (the average acquired-proficiency index; see `REGIMENT_INSPECTION.md`).
 4. **Officer:** one line, `Officer: <name>` or `Officer: None`. Expertise and training status stay on the server.
 5. **Reasons:** up to four lines, such as wavering, disorganised, charge stalled or out of ammunition.
+6. **Modifiers:** a row of small vanilla icons at the very bottom, one per active source of bonuses or penalties. Hovering any icon shows one shared tooltip listing every active source and its effects. The row disappears when no source is active.
+
+**Modifier framework (0.28.0):**
+- Sources are declared in `regiment/modifier/ModifierCatalog`: id, display name and vanilla item icon.
+- They are evaluated on the server by `battle/RegimentModifierService`. Each source only reports a calculation that gameplay already performs, so the panel cannot disagree with the mechanics.
+- Effects carry the affected stat, a `PERCENT` or `FLAT` kind, a signed value and an explicit beneficial flag (green or red in the tooltip).
+- A source with no visible effect is inactive and gets no icon. Icons follow the owner snapshot, so they disappear with the next snapshot after the effect ends.
+
+| Source | Icon | Active when | Effects |
+| --- | --- | --- | --- |
+| Officer Presence | golden helmet | the assigned officer is present and gives a non-zero command term | the regiment-average command term per capability, as flat points (an ordinary officer gives none, so no icon) |
+| Standard Bearer | white banner | at least one man is within 10 blocks of a living bearer of the regiment | −15% Incoming Morale Shock (the existing ×0.85 resistance); the heading shows `(covered/total men)` when only part of the regiment is reached |
+| Field Marshal Presence | golden sword | never yet | none: the general has no positive gameplay effect, so this stays inactive until one exists |
+
+To add an environmental source such as rain, implement the real mechanic first, then add one catalog definition and one `Source` that reports it.
 
 Hovering Food, Experience, Encumbrance, Ammunition, Exhaustion, Morale, Protection, Cohesion or Officer inspects each soldier individually; see `REGIMENT_INSPECTION.md`.
 
@@ -257,7 +275,6 @@ The snapshot is sent only to the regiment's owner.
 
 `[regiments]` keys:
 - `drillEnabled`
-- `allowFieldDrill` (false)
 - `drillTrainingRateScale`
 - `drillHungerPerMinute` (1.5)
 - `drillExhaustionPerMinute` (9)
@@ -280,7 +297,9 @@ Removed in 0.27.0:
 
 Forge's config correction drops removed keys on load and adds new keys with their defaults; every other value is kept. Earlier removals: `[formationDoctrine] enabled`.
 
-Administrator commands (`/rts training ...`, permission level 3, every use logged): `status`, `start drill|rest`, `stop`, `advance <minutes>`, `set|add <capability> <value>`, `reset`, `officer inspect|set <domain> <value>|reset`, `ground define <id> <from> <to> <capacity> [drill|rest|both]`, `ground remove|list|provider`, `diagnostics`, and `test morale|exhaustion <targets> <value>` / `test shock <raw>`. Regiment commands act on the regiment of the recruit you look at.
+Removed in 0.28.0: `allowFieldDrill`, standalone training grounds (`recruits_rts_camera_training_grounds` is no longer read; leftover files are ignored), the drill request packet and every training control in the RTS interface.
+
+Administrator debug commands (`/rts training ...`, permission level 3, every use logged): `status`, `start drill|rest` (debug session without a provider), `stop`, `advance <minutes>`, `set|add <capability> <value>`, `reset`, `officer inspect|set <domain> <value>|reset`, `provider`, `diagnostics`, and `test morale|exhaustion <targets> <value>` / `test shock <raw>`. Regiment commands act on the regiment of the recruit you look at.
 
 Saved data:
 - Soldier training: entity NBT `RecruitsRTSTraining`, `v = 1`.
@@ -288,6 +307,6 @@ Saved data:
 - Assignments and outbox: `recruits_rts_camera_officers`, `v = 1`. Since 0.26.0 each assignment may carry the officer's last verified `name`; older builds ignore it.
 - Routing saved data adds a `voluntary` flag; older saves read it as false.
 - Battle ledgers: `recruits_rts_camera_battles`, `v = 1` (verified deaths, committed strength, participants, rout episodes).
-- Administrator training grounds: `recruits_rts_camera_training_grounds`, `v = 1`. Drill sessions and leases are runtime only.
+- Drill sessions and leases are runtime only.
 - Officer records carry an `admin` flag; summaries carry a `kind` (`drill` or `battle`).
 - Data stamped with a newer version is preserved and never overwritten.

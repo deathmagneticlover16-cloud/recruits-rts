@@ -16,7 +16,6 @@ import ee.lastpagans.recruitsrtscamera.api.training.TrainingGroundLease;
 import ee.lastpagans.recruitsrtscamera.battle.BattleMechanicsManager;
 import ee.lastpagans.recruitsrtscamera.battle.DrillService;
 import ee.lastpagans.recruitsrtscamera.battle.OfficerService;
-import ee.lastpagans.recruitsrtscamera.persistence.RTSTrainingGroundSavedData;
 import ee.lastpagans.recruitsrtscamera.regiment.Capability;
 import ee.lastpagans.recruitsrtscamera.regiment.CapabilityMath;
 import ee.lastpagans.recruitsrtscamera.regiment.MoraleShockService;
@@ -52,8 +51,9 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * {@code /rts training ...}: administrator and test tools (permission level 3, every use
- * logged). Regiment commands act on the regiment of the recruit the executing player is looking
+ * {@code /rts training ...}: administrator debug and balancing tools (permission level 3, every
+ * use logged). {@code start} opens a debug session without the training provider; it is not a
+ * player-facing training system. Regiment commands act on the regiment of the recruit the executing player is looking
  * at (within 32 blocks). Administrator expertise overrides are marked and never offered to the
  * officer-origin provider, so debug edits cannot become dynastic knowledge.
  */
@@ -82,18 +82,7 @@ public final class TrainingAdminCommand {
                         .then(Commands.literal("set").then(domain().then(Commands.argument("value", DoubleArgumentType.doubleArg(0.0D, 100.0D))
                                 .executes(c -> officerSet(c)))))
                         .then(Commands.literal("reset").executes(c -> officerReset(c.getSource()))))
-                .then(Commands.literal("ground")
-                        .then(Commands.literal("define").then(Commands.argument("id", StringArgumentType.word())
-                                .then(Commands.argument("from", BlockPosArgument.blockPos()).then(Commands.argument("to", BlockPosArgument.blockPos())
-                                        .then(Commands.argument("capacity", IntegerArgumentType.integer(1, TrainingGroundIntegration.MAX_CAPACITY))
-                                                .executes(c -> defineGround(c, "both"))
-                                                .then(Commands.argument("activities", StringArgumentType.word())
-                                                        .suggests((c, b) -> SharedSuggestionProvider.suggest(List.of("drill", "rest", "both"), b))
-                                                        .executes(c -> defineGround(c, StringArgumentType.getString(c, "activities")))))))))
-                        .then(Commands.literal("remove").then(Commands.argument("id", StringArgumentType.word())
-                                .executes(c -> removeGround(c.getSource(), StringArgumentType.getString(c, "id")))))
-                        .then(Commands.literal("list").executes(c -> listGrounds(c.getSource())))
-                        .then(Commands.literal("provider").executes(c -> provider(c.getSource()))))
+                .then(Commands.literal("provider").executes(c -> provider(c.getSource())))
                 .then(Commands.literal("diagnostics").executes(c -> diagnostics(c.getSource())))
                 .then(Commands.literal("test")
                         .then(Commands.literal("morale").then(Commands.argument("targets", EntityArgument.entities())
@@ -174,13 +163,8 @@ public final class TrainingAdminCommand {
     private static int start(CommandSourceStack source, TrainingActivity activity) {
         Regiment r = regiment(source);
         if (r == null) return 0;
-        ServerPlayer owner = r.ownerId() == null ? null : r.level().getServer().getPlayerList().getPlayer(r.ownerId());
-        if (owner == null) {
-            source.sendFailure(Component.literal("The regiment's owner must be online."));
-            return 0;
-        }
-        log(source, "start " + activity + " for " + r.groupId());
-        reply(source, DrillService.start(owner, r.groupId(), activity));
+        log(source, "debug start " + activity + " for " + r.groupId());
+        reply(source, DrillService.startForAdmin(r.level().getServer(), r.groupId(), activity));
         return 1;
     }
 
@@ -296,71 +280,13 @@ public final class TrainingAdminCommand {
 
     // --- grounds -----------------------------------------------------------------------------
 
-    private static int defineGround(CommandContext<CommandSourceStack> c, String activities) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        CommandSourceStack source = c.getSource();
-        String id = StringArgumentType.getString(c, "id");
-        if (!id.matches("[A-Za-z0-9_\\-]{1,48}")) {
-            source.sendFailure(Component.literal("Ground ids use letters, digits, '_' and '-' (max 48)."));
-            return 0;
-        }
-        BlockPos a = BlockPosArgument.getLoadedBlockPos(c, "from");
-        BlockPos b = BlockPosArgument.getLoadedBlockPos(c, "to");
-        TrainingGroundLease.Region region = new TrainingGroundLease.Region(Math.min(a.getX(), b.getX()), Math.min(a.getY(), b.getY()),
-                Math.min(a.getZ(), b.getZ()), Math.max(a.getX(), b.getX()), Math.max(a.getY(), b.getY()), Math.max(a.getZ(), b.getZ()));
-        if (region.width() > TrainingGroundIntegration.MAX_REGION_EXTENT || region.depth() > TrainingGroundIntegration.MAX_REGION_EXTENT
-                || region.height() > TrainingGroundIntegration.MAX_REGION_HEIGHT) {
-            source.sendFailure(Component.literal("Ground too large (max " + TrainingGroundIntegration.MAX_REGION_EXTENT
-                    + " wide, " + TrainingGroundIntegration.MAX_REGION_HEIGHT + " high)."));
-            return 0;
-        }
-        Set<TrainingActivity> set = switch (activities.toLowerCase(Locale.ROOT)) {
-            case "drill" -> EnumSet.of(TrainingActivity.DRILL);
-            case "rest" -> EnumSet.of(TrainingActivity.REST);
-            default -> EnumSet.of(TrainingActivity.DRILL, TrainingActivity.REST);
-        };
-        int capacity = IntegerArgumentType.getInteger(c, "capacity");
-        String dimension = source.getLevel().dimension().location().toString();
-        boolean ok = RTSTrainingGroundSavedData.get(source.getLevel()).define(
-                new RTSTrainingGroundSavedData.Ground(id, dimension, region, capacity, set));
-        if (!ok) {
-            source.sendFailure(Component.literal("Too many grounds defined."));
-            return 0;
-        }
-        log(source, "define ground " + id + " " + region + " cap " + capacity + " " + set + " in " + dimension);
-        reply(source, "Training ground '" + id + "' defined (" + region.width() + "x" + region.depth() + ", capacity " + capacity + ", " + set + ").");
-        return 1;
-    }
-
-    private static int removeGround(CommandSourceStack source, String id) {
-        boolean removed = RTSTrainingGroundSavedData.get(source.getLevel()).remove(id);
-        log(source, "remove ground " + id + " -> " + removed);
-        if (!removed) {
-            source.sendFailure(Component.literal("No ground '" + id + "'."));
-            return 0;
-        }
-        reply(source, "Removed '" + id + "'. Sessions on it end at their next lease renewal.");
-        return 1;
-    }
-
-    private static int listGrounds(CommandSourceStack source) {
-        List<RTSTrainingGroundSavedData.Ground> grounds = RTSTrainingGroundSavedData.get(source.getLevel()).grounds();
-        if (grounds.isEmpty()) reply(source, "No administrator training grounds.");
-        for (RTSTrainingGroundSavedData.Ground g : grounds) {
-            TrainingGroundLease.Region r = g.region();
-            reply(source, g.id() + " " + g.dimension() + " [" + r.minX() + " " + r.minY() + " " + r.minZ() + " -> "
-                    + r.maxX() + " " + r.maxY() + " " + r.maxZ() + "] capacity " + g.capacity() + " " + g.activities());
-        }
-        return 1;
-    }
-
     private static int provider(CommandSourceStack source) {
         String id = TrainingGroundIntegration.providerModId();
-        reply(source, "Training-ground provider: " + (id == null ? "none (standalone administrator grounds"
-                + (ee.lastpagans.recruitsrtscamera.config.RTSServerConfig.ALLOW_FIELD_DRILL.get() ? ", field drill allowed)" : " only)")
+        reply(source, "Training provider: " + (id == null ? "none (ordinary training unavailable; debug sessions only)"
                 : id + " (API " + TrainingGroundIntegration.API_VERSION + ")")
                 + ", failures " + TrainingGroundIntegration.failures()
                 + (TrainingGroundIntegration.lastError() == null ? "" : " (last " + TrainingGroundIntegration.lastError() + ")")
-                + ", sessions " + DrillService.sessions() + ", local leases " + DrillService.localLeases());
+                + ", sessions " + DrillService.sessions());
         return 1;
     }
 

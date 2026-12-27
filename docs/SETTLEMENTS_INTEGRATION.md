@@ -1,6 +1,6 @@
 # Settlements integration contracts
 
-Two server-only SPIs: officer origin (`api.officer`, API 2, schema 1) and training grounds (`api.training`, API 1, schema 1).
+Two server-only SPIs: officer origin (`api.officer`, API 2, schema 1) and training (`api.training`, API 2, schema 1).
 
 # Officer origin integration contract (API 2, schema 1)
 
@@ -114,69 +114,76 @@ No Minecraft runtime is needed:
 javac -encoding UTF-8 -d /tmp/rts-api src/main/java/ee/lastpagans/recruitsrtscamera/regiment/*.java src/main/java/ee/lastpagans/recruitsrtscamera/api/officer/*.java dev-tests/OfficerIntegrationSelfTest.java && java -cp /tmp/rts-api OfficerIntegrationSelfTest
 ```
 
-# Training-ground integration contract (API 1, schema 1)
+# Training integration contract (API 2, schema 1)
 
-A provider (intended: Last Pagans Settlements) can authorize drill and rest at its own facilities: drill yards, barracks and camps. RTS never trusts the client, and a provider can only grant or deny capacity. It cannot touch training values, morale or orders.
+Ordinary training and deliberate rest are **initiated exclusively by the provider** (intended: Last Pagans Settlements). The provider decides who may drill or rest, where and with how many men, and reserves its own capacity. RTS executes the mechanics (accrual, costs, rest recovery, revalidation) and never authorizes training on its own. Without a provider there is no ordinary training: no standalone grounds, no field drill and no player-facing fallback. A provider can never touch training values, morale or orders directly.
 
 ## Registering
 
 ```java
 // during common setup, before the server starts (the registration window closes at server start)
-TrainingGroundIntegration.register("settlements", new YourTrainingGroundProvider());
+TrainingAuthority authority = TrainingGroundIntegration.register("settlements", new YourProvider());
+if (authority == null) { /* refused: wrong id, mod not loaded, schema mismatch, late or second registration */ }
 ```
 
 **Policy:**
-- Only one trusted mod id may register. It is `settlements` by default, overridable with the JVM property `-Drecruits_rts.trainingGroundProvider=<id>`.
-- That mod must actually be loaded, and the provider's `schemaVersion()` must equal `TrainingGroundIntegration.SCHEMA_VERSION`.
-- The first registration wins. Any later call, including one with the same id, is refused.
+- Only one trusted mod id may register. It is `settlements` by default, overridable with `-Drecruits_rts.trainingGroundProvider=<id>`.
+- That mod must be loaded, and `schemaVersion()` must equal `TrainingGroundIntegration.SCHEMA_VERSION`.
+- The first registration wins; any later call, including one with the same id, returns null.
 - Registration closes on `ServerAboutToStartEvent`.
+- Keep the returned `TrainingAuthority` private. It is the only object that can start sessions.
 
-## Calls (RTS → provider, server thread)
+## Provider → RTS (`TrainingAuthority`, server thread)
 
 ```java
-TrainingGroundDecision reserve(TrainingGroundRequest request);   // atomic capacity reservation
-TrainingGroundDecision renew(TrainingGroundLease lease, TrainingGroundRequest current);
-void release(String token);                                       // called exactly once per lease
+TrainingStartResult begin(UUID groupId, TrainingActivity activity, TrainingGroundLease lease);
+boolean end(UUID groupId);
+boolean active(UUID groupId);
 ```
 
-- **Request:** `groupId`, `ownerId`, `officerId` (null for rest), `dimension`, the block position of the regiment's centre, `participants`, `activity` (DRILL or REST) and `gameTime`.
-- **Decision:** `Granted(lease)` or `Denied(code, message)`.
-- **Lease:** `facilityId`, `settlementId`, `dimension`, `region` (inclusive block box), `capacity`, `reserved`, `token`, `revision`, `expiresAt`, `activities` and `efficiency` (0.5–1.5).
+**`begin` checks the mechanics' own preconditions:**
+- drill is enabled;
+- the regiment is loaded, not routed and not threatened;
+- for DRILL, the assigned officer is within command range, with at least two men.
 
-**Validation (fail closed).** RTS rejects any lease that:
+**It then validates the lease against the regiment's real state.** RTS rejects any lease that:
 - is for another dimension;
 - does not contain the regiment;
 - has a region larger than 256 × 96 × 256;
-- has capacity above 2048, or reserves fewer men than requested;
+- has capacity above 2048, or reserves fewer men than are present;
 - expires in the past or more than 12000 ticks ahead;
 - lacks the activity;
-- has a non-finite efficiency;
+- has an efficiency outside 0.5–1.5;
 - or carries an unsafe id.
 
-An exception, a denial or an invalid lease means no drill. RTS never falls back to an unchecked grant.
+**Result codes:**
+- `started` on success;
+- otherwise `disabled`, `not_loaded`, `routed`, `threat`, `no_officer`, `officer_away`, `too_few`, `invalid_lease` (with the first problem in `detail`), `wrong_thread` or `not_authorized`.
 
-**Lifecycle:**
-- Leases are renewed when within 600 ticks of expiry.
-- A denied renewal stops the session.
-- Every stop releases the token exactly once.
-- Sessions are runtime only. After a restart your leases simply expire; release any you still hold on your side.
+On a refusal RTS does not call `release`: the reservation is still yours to free. A running session of the same regiment is ended (and released) before a new one starts.
 
-## Standalone mode (no provider)
+## RTS → provider (`TrainingGroundProvider`, server thread)
 
-Administrators define grounds with `/rts training ground define <id> <from> <to> <capacity> [drill|rest|both]`. These are persisted in `recruits_rts_camera_training_grounds`, with the same atomic capacity accounting. `allowFieldDrill` (false by default) permits drill anywhere when no ground applies.
+```java
+int schemaVersion();
+TrainingGroundDecision renew(TrainingGroundLease lease, TrainingGroundRequest current); // within 600 ticks of expiry
+void release(String token);  // exactly once per started session, whatever ended it; must be idempotent
+```
+
+- A denied renewal or a thrown exception ends the session (fail closed).
+- A session also ends on any battle order, rout, threat, officer loss, leaving the leased region, dimension change, or your own `end`.
+- Sessions are runtime only. After a restart your leases simply expire; start them again if they still apply.
 
 ## Testing
 
-`dev-tests/DecisiveBattleSelfTest.java` contains a mock training-ground provider. It covers:
-- the trusted id and the registration window;
-- the single provider;
-- atomic capacity;
+`dev-tests/DecisiveBattleSelfTest.java` contains a mock provider. It covers:
+- the trusted id, registration window and single provider;
+- that only the returned authority starts sessions, and that a stale authority cannot;
 - lease validation;
 - single release;
-- fail-closed exceptions;
-- local administrator grounds.
+- fail-closed exceptions.
 
-**Status:** no live Settlements training-ground provider exists yet. Only the contract, the standalone administrator grounds and the mock are shipped.
+**Status:** no live Settlements training provider exists yet, so ordinary training is unavailable until one is installed. Administrators can still test with `/rts training start drill|rest`.
 
 ## Not provided by RTS
 

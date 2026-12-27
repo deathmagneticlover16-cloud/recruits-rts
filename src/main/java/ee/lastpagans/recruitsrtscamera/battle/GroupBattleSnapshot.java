@@ -25,8 +25,8 @@ import java.util.Map;
  * @param missileShare fraction of members with a usable ranged weapon (0..1)
  * @param encumbrance pooled encumbrance state that drives movement for this regiment
  * @param reasons bitmask of {@link #REASON_WAVERING} and friends, for actionable UI feedback
- * @param activity {@link #ACTIVITY_IDLE}, drilling, drill paused or resting
- * @param activityReason DrillService reason code explaining a pause or refusal (0 = none)
+ * @param modifiers active modifier sources with their server-calculated effects, in display
+ *                  order (empty when none applies; never holds an inactive source)
  */
 public record GroupBattleSnapshot(
         int currentCount,
@@ -48,8 +48,7 @@ public record GroupBattleSnapshot(
         int order,
         int chargePhase,
         int reasons,
-        int activity,
-        int activityReason,
+        java.util.List<ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier> modifiers,
         OfficerView officer
 ) {
     public static final int REASON_WAVERING = 1;
@@ -68,12 +67,6 @@ public record GroupBattleSnapshot(
     public static final int REASON_UNDER_FIRE = 1 << 13;
     public static final int REASON_ISOLATED = 1 << 14;
 
-    /** {@link #activity}: what the regiment is doing outside battle (DrillService). */
-    public static final int ACTIVITY_IDLE = 0;
-    public static final int ACTIVITY_DRILLING = 1;
-    public static final int ACTIVITY_DRILL_PAUSED = 2;
-    public static final int ACTIVITY_RESTING = 3;
-
     public GroupBattleSnapshot {
         EnumMap<Capability, CapabilityValue> copy = new EnumMap<>(Capability.class);
         for (Capability capability : Capability.values()) {
@@ -87,8 +80,13 @@ public record GroupBattleSnapshot(
         experience = Float.isFinite(experience) && experience >= 0.0F ? Math.min(100.0F, experience) : -1.0F;
         cohesion = Math.max(0.0F, Math.min(1.0F, cohesion));
         encumbrance = encumbrance == null ? Encumbrance.LIGHT : encumbrance;
-        activity = activity < ACTIVITY_IDLE || activity > ACTIVITY_RESTING ? ACTIVITY_IDLE : activity;
-        activityReason = Math.max(0, Math.min(127, activityReason));
+        java.util.List<ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier> shown = new java.util.ArrayList<>();
+        if (modifiers != null) {
+            for (ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier m : modifiers) {
+                if (m != null && m.active() && shown.size() < ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierCatalog.MAX_ACTIVE) shown.add(m);
+            }
+        }
+        modifiers = java.util.List.copyOf(shown);
     }
 
     /** Assigned officer as the owner may see it. Dynasty fields come only from a verified provider. */

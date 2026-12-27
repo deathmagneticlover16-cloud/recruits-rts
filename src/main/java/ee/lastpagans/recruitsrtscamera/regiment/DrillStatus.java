@@ -1,15 +1,13 @@
 package ee.lastpagans.recruitsrtscamera.regiment;
 
 /**
- * Shared drill/rest status vocabulary (server and client). The activity says what the regiment
- * is doing; a reason explains a pause or why training is not possible. Pure data.
+ * Server-side drill/rest status vocabulary, for logs, administrator diagnostics and the codes
+ * returned to the training provider. Never shown in the RTS interface. Pure data.
  */
 public final class DrillStatus {
     public static final int NONE = 0;
     public static final int NO_OFFICER = 1;
     public static final int OFFICER_AWAY = 2;
-    public static final int NO_GROUND = 3;
-    public static final int GROUND_FULL = 4;
     public static final int THREAT = 5;
     public static final int ORDER_ISSUED = 6;
     public static final int ROUTED = 7;
@@ -23,6 +21,9 @@ public final class DrillStatus {
     public static final int STOPPED = 15;
     public static final int OFFICER_LOST = 16;
     public static final int NOT_LOADED = 17;
+    public static final int PROVIDER_ENDED = 18;
+    public static final int INVALID_LEASE = 19;
+    public static final int WRONG_THREAD = 20;
 
     private DrillStatus() { }
 
@@ -30,8 +31,6 @@ public final class DrillStatus {
         return switch (reason) {
             case NO_OFFICER -> "no assigned officer";
             case OFFICER_AWAY -> "officer not with the regiment";
-            case NO_GROUND -> "no authorized training ground here";
-            case GROUND_FULL -> "training ground is full";
             case THREAT -> "enemies nearby";
             case ORDER_ISSUED -> "a battle order was given";
             case ROUTED -> "the regiment broke";
@@ -45,7 +44,27 @@ public final class DrillStatus {
             case STOPPED -> "stopped";
             case OFFICER_LOST -> "the officer was lost";
             case NOT_LOADED -> "regiment not loaded";
+            case PROVIDER_ENDED -> "ended by the training provider";
+            case INVALID_LEASE -> "invalid training lease";
+            case WRONG_THREAD -> "not called on the server thread";
             default -> "";
+        };
+    }
+
+    /** Machine code returned to the provider (TrainingStartResult). */
+    public static String code(int reason) {
+        return switch (reason) {
+            case NONE -> "started";
+            case NO_OFFICER -> "no_officer";
+            case OFFICER_AWAY -> "officer_away";
+            case THREAT -> "threat";
+            case ROUTED -> "routed";
+            case DISABLED -> "disabled";
+            case TOO_FEW -> "too_few";
+            case NOT_LOADED -> "not_loaded";
+            case INVALID_LEASE -> "invalid_lease";
+            case WRONG_THREAD -> "wrong_thread";
+            default -> "refused";
         };
     }
 

@@ -1,5 +1,10 @@
 package ee.lastpagans.recruitsrtscamera.client;
 
+import ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier;
+import ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierCatalog;
+import ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierDefinition;
+import ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect;
+
 import ee.lastpagans.recruitsrtscamera.formation.FormationKind;
 import ee.lastpagans.recruitsrtscamera.formation.ArmyPreset;
 import ee.lastpagans.recruitsrtscamera.config.RTSClientConfig;
@@ -178,21 +183,6 @@ public final class CommanderOverlay {
         boolean overSettings = settingsButtonBounds().contains(mouseX, mouseY);
         boolean overSettingsPopup = settingsMenuOpen && settingsPopupBounds().contains(mouseX, mouseY);
 
-        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && action == GLFW.GLFW_PRESS) {
-            CommanderUiRegistry.Element drill = CommanderUiRegistry.hit(mouseX, mouseY, null,
-                    id -> id.equals(CommanderUiElementIds.HOVER_DRILL_START) || id.equals(CommanderUiElementIds.HOVER_DRILL_REST)
-                            || id.equals(CommanderUiElementIds.HOVER_DRILL_STOP));
-            if (drill != null && drill.contextId() != null) {
-                int request = switch (drill.id()) {
-                    case CommanderUiElementIds.HOVER_DRILL_START -> ee.lastpagans.recruitsrtscamera.network.DrillRequestPacket.DRILL;
-                    case CommanderUiElementIds.HOVER_DRILL_REST -> ee.lastpagans.recruitsrtscamera.network.DrillRequestPacket.REST;
-                    default -> ee.lastpagans.recruitsrtscamera.network.DrillRequestPacket.STOP;
-                };
-                ee.lastpagans.recruitsrtscamera.network.RTSCameraNetwork.CHANNEL.sendToServer(
-                        new ee.lastpagans.recruitsrtscamera.network.DrillRequestPacket(drill.contextId(), request));
-                return true;
-            }
-        }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && action == GLFW.GLFW_PRESS && overSettings) {
             settingsMenuOpen = !settingsMenuOpen;
             return true;
@@ -574,10 +564,12 @@ public final class CommanderOverlay {
         int conditionRows = 3 + (ammoRow ? 1 : 0);
         int rowStep = HOVER_STAT_BAR_HEIGHT + HOVER_STAT_ROW_GAP;
         List<String> reasons = battle == null ? List.of() : reasonLines(battle);
-        // Encumbrance, Food per man, Experience, the single Officer line and Drill: 10 px each.
-        int managementLines = 5;
+        // Encumbrance, Food per man, Experience and the single Officer line: 10 px each.
+        int managementLines = 4;
+        List<ActiveModifier> modifiers = battle == null ? List.of() : battle.modifiers();
+        int modifierRow = modifiers.isEmpty() ? 0 : MODIFIER_ICON + 4;
         int panelHeight = 18 + 11 + conditionRows * rowStep + 11 + Capability.values().length * rowStep
-                + 6 + managementLines * 10 + reasons.size() * 10 + 8;
+                + 6 + managementLines * 10 + reasons.size() * 10 + modifierRow + 8;
         int x = Math.max(6, virtualGuiWidth() - HOVER_STATS_WIDTH - 8);
         int preferredY = (virtualGuiHeight() - panelHeight) / 2;
         int bottomLimit = virtualGuiHeight() - PANEL_HEIGHT - 8;
@@ -722,9 +714,6 @@ public final class CommanderOverlay {
             if (full != null) tooltip = new String[]{full};
         }
         rowY += 10;
-        String[] drillTip = renderDrillLine(graphics, hovered.groupId(), battle, left, rowY, panel.width() - 16, mouseX, mouseY);
-        if (drillTip != null) tooltip = drillTip;
-        rowY += 10;
         if (!reasons.isEmpty()) {
             CommanderUiRegistry.record(CommanderUiElementIds.HOVER_REASONS, hovered.groupId(),
                     left, rowY, panel.width() - 16, reasons.size() * 10, Float.NaN);
@@ -733,8 +722,90 @@ public final class CommanderOverlay {
                 rowY += 10;
             }
         }
+        boolean modifierHover = !modifiers.isEmpty()
+                && renderModifierRow(graphics, hovered.groupId(), modifiers, left, panel.y2() - 6 - MODIFIER_ICON, mouseX, mouseY);
         resolveInspectionHover(hovered.groupId(), battle, mouseX, mouseY);
-        if (tooltip != null) renderLinesTooltip(graphics, tooltip);
+        if (modifierHover) renderModifierTooltip(graphics, modifiers);
+        else if (tooltip != null) renderLinesTooltip(graphics, tooltip);
+    }
+
+    /** Edge of a modifier icon in GUI pixels (16 px vanilla item art drawn at 0.75). */
+    private static final int MODIFIER_ICON = 12;
+    private static final int MODIFIER_GAP = 3;
+    private static final java.util.Map<String, net.minecraft.world.item.ItemStack> MODIFIER_ICONS = new java.util.HashMap<>();
+
+    private static net.minecraft.world.item.ItemStack modifierIcon(ModifierDefinition definition) {
+        return MODIFIER_ICONS.computeIfAbsent(definition.icon(), id -> {
+            net.minecraft.resources.ResourceLocation key = net.minecraft.resources.ResourceLocation.tryParse(id);
+            net.minecraft.world.item.Item item = key == null ? null
+                    : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(key);
+            return item == null ? net.minecraft.world.item.ItemStack.EMPTY : new net.minecraft.world.item.ItemStack(item);
+        });
+    }
+
+    /**
+     * One small vanilla icon per active modifier source, left to right along the panel's bottom
+     * edge. Inactive sources are never in the snapshot, so there are no empty slots. Returns
+     * whether the pointer is over any icon (every icon opens the same shared tooltip).
+     */
+    private static boolean renderModifierRow(GuiGraphics graphics, UUID groupId, List<ActiveModifier> modifiers,
+                                             int left, int y, int mouseX, int mouseY) {
+        int x = left;
+        boolean hovered = false;
+        for (ActiveModifier modifier : modifiers) {
+            ModifierDefinition definition = ModifierCatalog.get(modifier.id());
+            if (definition == null) continue;
+            net.minecraft.world.item.ItemStack icon = modifierIcon(definition);
+            if (icon.isEmpty()) continue;
+            CommanderUiRegistry.record(CommanderUiElementIds.HOVER_MODIFIER_PREFIX + modifier.id(), groupId,
+                    x, y, MODIFIER_ICON, MODIFIER_ICON, Float.NaN);
+            graphics.pose().pushPose();
+            graphics.pose().translate(x, y, 0.0F);
+            graphics.pose().scale(MODIFIER_ICON / 16.0F, MODIFIER_ICON / 16.0F, 1.0F);
+            graphics.renderItem(icon, 0, 0);
+            graphics.pose().popPose();
+            if (RTSCommandFacade.commandCursor() && mouseX >= x && mouseX < x + MODIFIER_ICON
+                    && mouseY >= y && mouseY < y + MODIFIER_ICON) hovered = true;
+            x += MODIFIER_ICON + MODIFIER_GAP;
+        }
+        return hovered;
+    }
+
+    /** Shared tooltip: every active source with its server-calculated effects, colour by benefit. */
+    private static void renderModifierTooltip(GuiGraphics graphics, List<ActiveModifier> modifiers) {
+        List<String> text = new ArrayList<>();
+        List<Integer> colours = new ArrayList<>();
+        for (ActiveModifier modifier : modifiers) {
+            ModifierDefinition definition = ModifierCatalog.get(modifier.id());
+            if (definition == null) continue;
+            if (!text.isEmpty()) { text.add(""); colours.add(TEXT); }
+            text.add(modifierHeading(definition, modifier));
+            colours.add(GOLD);
+            for (ModifierEffect effect : modifier.effects()) {
+                text.add("  " + effect.describe());
+                colours.add(effect.beneficial() ? 0xFF6EA86A : 0xFFD35B42);
+            }
+        }
+        if (text.isEmpty()) return;
+        int width = 0;
+        for (String line : text) width = Math.max(width, MC.font.width(line));
+        width += 10;
+        int height = 8 + text.size() * 10;
+        int x = Math.max(4, Math.min(guiMouseX() - width - 8, virtualGuiWidth() - width - 4));
+        int y = Math.max(4, Math.min(guiMouseY() - height / 2, virtualGuiHeight() - height - 4));
+        graphics.fill(x, y, x + width, y + height, 0xF011110F);
+        drawBorder(graphics, new Bounds(x, y, x + width, y + height), 0xFF8F825C);
+        int lineY = y + 5;
+        for (int i = 0; i < text.size(); i++) {
+            graphics.drawString(MC.font, text.get(i), x + 5, lineY, colours.get(i), false);
+            lineY += 10;
+        }
+    }
+
+    /** "Standard Bearer:" or, when only part of the regiment is reached, "Standard Bearer (24/40 men):". */
+    static String modifierHeading(ModifierDefinition definition, ActiveModifier modifier) {
+        return definition.displayName()
+                + (modifier.partial() ? " (" + modifier.covered() + "/" + modifier.strength() + " men)" : "") + ":";
     }
 
     /**
@@ -752,50 +823,6 @@ public final class CommanderOverlay {
         if (field == InspectionPolicy.Field.OFFICER && battle.officer() == null) return;
         frameInspectionGroup = groupId;
         frameInspectionField = field;
-    }
-
-    /** Drill / rest status from the server snapshot. Pure text, testable. */
-    static String drillStatusText(GroupBattleSnapshot battle) {
-        if (battle == null) return "Drill: —";
-        String reason = ee.lastpagans.recruitsrtscamera.regiment.DrillStatus.text(battle.activityReason());
-        return switch (battle.activity()) {
-            case GroupBattleSnapshot.ACTIVITY_DRILLING -> "Drilling";
-            case GroupBattleSnapshot.ACTIVITY_RESTING -> "Resting";
-            case GroupBattleSnapshot.ACTIVITY_DRILL_PAUSED -> "Paused: " + reason;
-            default -> battle.activityReason() == 0 || battle.activityReason()
-                    == ee.lastpagans.recruitsrtscamera.regiment.DrillStatus.STOPPED ? "Idle" : "Cannot train: " + reason;
-        };
-    }
-
-    /**
-     * One compact Drill line outside the command bar: status, then small actions. Not an order;
-     * clicking sends a request the server validates.
-     */
-    private static String[] renderDrillLine(GuiGraphics graphics, UUID groupId, GroupBattleSnapshot battle,
-                                            int left, int y, int width, int mouseX, int mouseY) {
-        String status = drillStatusText(battle);
-        boolean active = battle != null && battle.activity() != GroupBattleSnapshot.ACTIVITY_IDLE;
-        String[] actions = battle == null ? new String[0] : active ? new String[]{"[Stop]"} : new String[]{"[Rest]", "[Drill]"};
-        String[] ids = active ? new String[]{CommanderUiElementIds.HOVER_DRILL_STOP}
-                : new String[]{CommanderUiElementIds.HOVER_DRILL_REST, CommanderUiElementIds.HOVER_DRILL_START};
-        int x = left + width;
-        for (int i = 0; i < actions.length; i++) {
-            int w = MC.font.width(actions[i]);
-            x -= w;
-            boolean hover = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + 9;
-            CommanderUiRegistry.record(ids[i], groupId, x, y, w, 9, Float.NaN);
-            graphics.drawString(MC.font, actions[i], x, y, hover ? 0xFFFFE8AC : GOLD, false);
-            x -= 4;
-        }
-        CommanderUiRegistry.record(CommanderUiElementIds.HOVER_DRILL_STATUS, groupId, left, y, Math.max(1, x - left), 9, Float.NaN);
-        int color = status.startsWith("Cannot") || status.startsWith("Paused") ? 0xFFE0B070
-                : status.equals("Idle") || battle == null ? MUTED : 0xFF6EA86A;
-        drawTrimmed(graphics, status, left, y, Math.max(1, x - left), color);
-        if (RTSCommandFacade.commandCursor() && mouseX >= left && mouseX < x && mouseY >= y && mouseY < y + 9) {
-            return new String[]{status, "Drill: the assigned officer trains the regiment at an authorized training ground.",
-                    "Rest: deliberate rest at an authorized camp restores morale. Any battle order ends either."};
-        }
-        return null;
     }
 
     static String officerLine(GroupBattleSnapshot battle) {

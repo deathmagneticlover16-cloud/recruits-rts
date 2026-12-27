@@ -137,12 +137,29 @@ public final class InspectionPacketSelfTest {
         check(decoded.get(g3).officer() == null, "no officer round-trips as none");
         check(decoded.get(group).experience() == 37.5F && decoded.get(g2).experience() == -1.0F,
                 "experience aggregate round-trips, with -1 for unavailable");
+        var mods = decoded.get(group).modifiers();
+        check(mods.size() == 2, "inactive and unknown modifier sources are not transmitted or drawn");
+        check(mods.get(0).id().equals("officer_presence") && mods.get(0).effects().size() == 1
+                && mods.get(0).effects().get(0).describe().equals("+7.5 Resolve"), "flat officer effect round-trips; zero effects are hidden");
+        check(mods.get(1).effects().get(0).describe().equals("-15% Incoming Morale Shock") && mods.get(1).effects().get(0).beneficial()
+                && mods.get(1).covered() == 24 && mods.get(1).strength() == 40, "percentage standard effect and coverage round-trip");
         check(buffer.readableBytes() == 0, "group report leaves no trailing bytes");
     }
 
+    private static final java.util.List<ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier> MODIFIERS = java.util.List.of(
+            ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier.whole("officer_presence", java.util.List.of(
+                    ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect.flat(ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierStat.RESOLVE, 7.5),
+                    ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect.flat(ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierStat.DISCIPLINE, 0.0))),
+            new ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier("standard_bearer", java.util.List.of(
+                    ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect.percent(
+                            ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierStat.INCOMING_MORALE_SHOCK, -15.0, true)), 24, 40),
+            ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier.whole("unknown_future_source", java.util.List.of(
+                    ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect.flat(ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierStat.MOBILITY, -5.0))),
+            ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier.whole("field_marshal_presence", java.util.List.of()));
+
     private static GroupBattleSnapshot snapshot(GroupBattleSnapshot.OfficerView officer, float experience) {
         return new GroupBattleSnapshot(10, 10, false, 70.0F, 0, 0.9F, 20.0F, -1.0F, 0.0F, Map.of(), 10.0F, 40.0F,
-                0.25F, Encumbrance.LIGHT, 8.0F, experience, 0, 0, 0, 1, 0, officer);
+                0.25F, Encumbrance.LIGHT, 8.0F, experience, 0, 0, 0, MODIFIERS, officer);
     }
 
     private static void check(boolean condition, String message) {

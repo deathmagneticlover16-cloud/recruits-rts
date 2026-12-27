@@ -546,11 +546,7 @@ public final class BattleMechanicsManager {
 
         @Override public double applyShock(UUID groupId, double rawShock) {
             List<AbstractRecruitEntity> members = RecruitSpatialIndex.group(level, groupId);
-            List<AbstractRecruitEntity> bearers = new ArrayList<>(2);
-            for (AbstractRecruitEntity member : members) {
-                if (member.isAlive() && groupId.equals(member.getGroup()) && carriesMoraleItem(member)) bearers.add(member);
-            }
-            double standardSq = STANDARD_GUARD_RADIUS * STANDARD_GUARD_RADIUS;
+            List<AbstractRecruitEntity> bearers = standardBearers(members, groupId);
             double total = 0.0D;
             int affected = 0;
             for (AbstractRecruitEntity member : members) {
@@ -558,15 +554,43 @@ public final class BattleMechanicsManager {
                 TroopStatService.SoldierStats stats = TroopStatService.cached(member, 200L);
                 double resolve = stats == null ? 35.0D : stats.value(Capability.RESOLVE);
                 double delta = MoraleMath.resolvedShock(rawShock, resolve);
-                for (AbstractRecruitEntity bearer : bearers) {
-                    if (bearer.distanceToSqr(member) <= standardSq) { delta *= STANDARD_RESISTANCE; break; }
-                }
+                if (coveredByStandard(member, bearers)) delta *= STANDARD_RESISTANCE;
                 MoraleAuthority.write(member, (float) (member.getMorale() + delta));
                 total += delta;
                 affected++;
             }
             return affected == 0 ? 0.0D : total / affected;
         }
+    }
+
+    /** Living bearers of a morale item serving in this regiment. */
+    private static List<AbstractRecruitEntity> standardBearers(List<AbstractRecruitEntity> members, UUID groupId) {
+        List<AbstractRecruitEntity> bearers = new ArrayList<>(2);
+        for (AbstractRecruitEntity member : members) {
+            if (member.isAlive() && groupId.equals(member.getGroup()) && carriesMoraleItem(member)) bearers.add(member);
+        }
+        return bearers;
+    }
+
+    /** The one rule for standard resistance: within {@link #STANDARD_GUARD_RADIUS} of a living bearer. */
+    private static boolean coveredByStandard(AbstractRecruitEntity member, List<AbstractRecruitEntity> bearers) {
+        double standardSq = STANDARD_GUARD_RADIUS * STANDARD_GUARD_RADIUS;
+        for (AbstractRecruitEntity bearer : bearers) {
+            if (bearer.distanceToSqr(member) <= standardSq) return true;
+        }
+        return false;
+    }
+
+    /** Living men of the regiment the standard resistance currently covers (modifier display). */
+    static int standardCoverage(List<AbstractRecruitEntity> members, UUID groupId) {
+        if (members == null || groupId == null) return 0;
+        List<AbstractRecruitEntity> bearers = standardBearers(members, groupId);
+        if (bearers.isEmpty()) return 0;
+        int covered = 0;
+        for (AbstractRecruitEntity member : members) {
+            if (member.isAlive() && groupId.equals(member.getGroup()) && coveredByStandard(member, bearers)) covered++;
+        }
+        return covered;
     }
 
     /** Recent admitted shocks of a regiment (diagnostics). */
@@ -990,7 +1014,7 @@ public final class BattleMechanicsManager {
                             (float) cohesion(rout.groupId), 0.0F, -1.0F, 0.0F, Map.of(), 0.0F, 0.0F, 0.0F,
                             Encumbrance.LIGHT, 0.0F, -1.0F,
                             (rout.voluntary ? RegimentOrders.Order.WITHDRAW : RegimentOrders.Order.NONE).ordinal(),
-                            ChargeSession.Phase.ENDED.ordinal(), reasons, GroupBattleSnapshot.ACTIVITY_IDLE, 0,
+                            ChargeSession.Phase.ENDED.ordinal(), reasons, List.of(),
                             OfficerService.view(server.overworld(), rout.groupId, rout.ownerId)));
         }
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
@@ -1030,14 +1054,16 @@ public final class BattleMechanicsManager {
         }
         BattleRecord record = RTSBattleSavedData.get(group.level).battle(group.groupId);
         int baseline = record != null ? record.committed() : combat == null ? 0 : combat.baseline;
-        DrillService.Status drill = DrillService.status(group.groupId);
+        Map<Capability, CapabilityValue> capabilities = group.averageCapabilities();
+        List<ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier> modifiers = RegimentModifierService.evaluate(
+                new RegimentModifierService.Context(group.level, group.groupId, group.ownerId, group.members, capabilities));
         return new GroupBattleSnapshot(persistentCount, baseline,
                 (combat != null && combat.routedThisBattle) || (record != null && record.routed()), morale, moraleState, (float) cohesion, exhaustion,
                 ammoPerShooter, group.members.isEmpty() ? 0.0F : (float) group.shooters / group.members.size(),
-                group.averageCapabilities(), group.averageWeight(), group.averageCapacity(), (float) pooledRatio,
+                capabilities, group.averageWeight(), group.averageCapacity(), (float) pooledRatio,
                 Encumbrance.of(pooledRatio), group.averageFood(), group.averageExperience(),
                 RegimentOrderRegistry.order(group.groupId).ordinal(), ChargeManager.phase(group.groupId).ordinal(),
-                reasons, drill.activity(), drill.reason(), OfficerService.view(group.level, group.groupId, group.ownerId));
+                reasons, modifiers, OfficerService.view(group.level, group.groupId, group.ownerId));
     }
 
     private static void touchCombat(ServerLevel level, AbstractRecruitEntity recruit, long now) {

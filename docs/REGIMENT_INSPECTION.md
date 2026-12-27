@@ -142,7 +142,7 @@ The inspector shows exactly one officer line:
 
 Officer mode needs no member data. It uses the owner-only group report, which now also carries the regiment's average Experience.
 
-The protocol is now `rts-camera-170` (0.27.0 adds the command term, drill activity and the drill request).
+The protocol is now `rts-camera-171` (0.28.0 replaces the drill activity fields with the modifier row).
 
 ## 6. In-game verification (pending)
 

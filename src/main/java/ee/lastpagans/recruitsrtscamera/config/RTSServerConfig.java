@@ -20,7 +20,6 @@ public final class RTSServerConfig {
     public static final ForgeConfigSpec.BooleanValue HIDDENNESS_BLOCK_TARGETING;
     public static final ForgeConfigSpec.BooleanValue DRILL_ENABLED;
     public static final ForgeConfigSpec.DoubleValue TRAINING_RATE_SCALE;
-    public static final ForgeConfigSpec.BooleanValue ALLOW_FIELD_DRILL;
     public static final ForgeConfigSpec.DoubleValue DRILL_HUNGER_PER_MINUTE;
     public static final ForgeConfigSpec.DoubleValue DRILL_EXHAUSTION_PER_MINUTE;
     public static final ForgeConfigSpec.DoubleValue DRILL_MAX_EXHAUSTION;
@@ -126,12 +125,10 @@ public final class RTSServerConfig {
         BUILDER.push("regiments");
         // 0.27.0: passive "trainingEnabled"/"trainingRateScale" were removed. Soldiers train
         // only in an explicit drill session; the new keys cannot be re-enabled by an old file.
-        DRILL_ENABLED = BUILDER.comment("Allow deliberate drill sessions: a regiment with its assigned officer, at an authorized training ground, explicitly started by its owner. Nothing trains passively.")
+        DRILL_ENABLED = BUILDER.comment("Allow drill sessions. Ordinary drill and rest are started only by the training provider (Settlements); without it, no ordinary training exists. Nothing trains passively.")
                 .define("drillEnabled", true);
         TRAINING_RATE_SCALE = BUILDER.comment("Provisional multiplier on drill training speed. 1.0 = an ordinary officer brings fresh men about halfway to their fully relevant ceiling in roughly 90 minutes of valid drill.")
                 .defineInRange("drillTrainingRateScale", 1.0D, 0.0D, 10.0D);
-        ALLOW_FIELD_DRILL = BUILDER.comment("Standalone only: allow drilling anywhere safe without an authorized training ground. Off by default; never used while a training-ground provider is installed.")
-                .define("allowFieldDrill", false);
         DRILL_HUNGER_PER_MINUTE = BUILDER.comment("Native Recruit hunger spent per participant per minute of valid drill. The native eating goal then consumes real carried food; that is the single food cost.")
                 .defineInRange("drillHungerPerMinute", 1.5D, 0.0D, 20.0D);
         DRILL_EXHAUSTION_PER_MINUTE = BUILDER.comment("Exhaustion added per participant per minute of active drill (before Endurance).")

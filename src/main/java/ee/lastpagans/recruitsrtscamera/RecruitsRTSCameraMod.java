@@ -47,5 +47,6 @@ public final class RecruitsRTSCameraMod {
         ee.lastpagans.recruitsrtscamera.api.training.TrainingGroundIntegration.configure(
                 System.getProperty("recruits_rts.trainingGroundProvider", "settlements"),
                 id -> net.minecraftforge.fml.ModList.get() != null && net.minecraftforge.fml.ModList.get().isLoaded(id));
+        ee.lastpagans.recruitsrtscamera.battle.DrillService.installExecutor();
     }
 }

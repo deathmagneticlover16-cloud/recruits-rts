@@ -3,22 +3,19 @@ package ee.lastpagans.recruitsrtscamera.battle;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.CommanderEntity;
 import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
-import ee.lastpagans.recruitsrtscamera.api.training.LocalTrainingGrounds;
 import ee.lastpagans.recruitsrtscamera.api.training.TrainingActivity;
 import ee.lastpagans.recruitsrtscamera.api.training.TrainingGroundDecision;
 import ee.lastpagans.recruitsrtscamera.api.training.TrainingGroundIntegration;
 import ee.lastpagans.recruitsrtscamera.api.training.TrainingGroundLease;
 import ee.lastpagans.recruitsrtscamera.api.training.TrainingGroundRequest;
-import ee.lastpagans.recruitsrtscamera.battle.GroupBattleSnapshot;
+import ee.lastpagans.recruitsrtscamera.api.training.TrainingStartResult;
 import ee.lastpagans.recruitsrtscamera.config.RTSServerConfig;
-import ee.lastpagans.recruitsrtscamera.persistence.RTSTrainingGroundSavedData;
 import ee.lastpagans.recruitsrtscamera.regiment.DrillStatus;
 import ee.lastpagans.recruitsrtscamera.regiment.MoraleMath;
 import ee.lastpagans.recruitsrtscamera.runtime.RecruitSpatialIndex;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.server.ServerAboutToStartEvent;
@@ -33,18 +30,20 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Explicit, owner-started drill and rest sessions. Not a battle order: the five routine orders
- * stay Move, Engage, Hold, Follow and Charge, and any of them ends a session.
+ * Executes drill and rest sessions. RTS never authorizes ordinary training: a session starts
+ * only when the registered training provider (Settlements) calls
+ * {@code TrainingAuthority.begin} with a lease it reserved, or through an administrator debug
+ * command. Without a provider there is no ordinary training. Nothing in the RTS interface starts,
+ * stops or reports a session. Not a battle order: the five routine orders stay Move, Engage,
+ * Hold, Follow and Charge, and any of them ends a session.
  *
- * <p>A drill session needs the regiment's assigned, present officer and an authorized location:
- * an administrator-defined ground, a training-ground provider lease (for example Settlements),
- * or open field only when {@code allowFieldDrill} is true. Rest always needs an authorized camp
- * or settlement. Sessions are revalidated every second and stop on threat, a battle order, a
- * rout, officer loss or leaving the ground; they pause on fatigue, hunger or reaching the
- * officer's ceilings and never restart by themselves. Valid time accrues as simulation time and
- * is applied in one-minute batches (training writes, the single drill food cost and officer
- * expertise). Runtime only: a server restart ends every session (leases are released on
- * shutdown and expire on the provider side otherwise). Server thread only.</p>
+ * <p>A drill session needs the regiment's assigned, present officer. Sessions are revalidated
+ * every second and stop on threat, a battle order, a rout, officer loss, leaving the leased
+ * region or a denied lease renewal; they pause on fatigue, hunger or reaching the officer's
+ * ceilings and never restart by themselves. Valid time accrues as simulation time and is applied
+ * in one-minute batches (training writes, the single drill food cost and officer expertise).
+ * Every ended provider session releases its lease exactly once. Runtime only: a server restart
+ * ends every session. Server thread only.</p>
  */
 @Mod.EventBusSubscriber(modid = RecruitsRTSCameraMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class DrillService {
@@ -56,11 +55,8 @@ public final class DrillService {
     private static final float HUNGRY = 20.0F;
     private static final int MIN_DRILL_PARTICIPANTS = 2;
 
-    public record Status(int activity, int reason) {
-        public static final Status IDLE = new Status(GroupBattleSnapshot.ACTIVITY_IDLE, DrillStatus.NONE);
-    }
-
-    private enum Source { LOCAL, PROVIDER, FIELD }
+    /** PROVIDER: started by the trusted training provider. ADMIN: administrator debug command. */
+    private enum Source { PROVIDER, ADMIN }
 
     private static final class Session {
         final UUID groupId;
@@ -89,9 +85,22 @@ public final class DrillService {
 
     private static final Map<UUID, Session> SESSIONS = new ConcurrentHashMap<>();
     private static final Map<UUID, Integer> LAST_REASON = new ConcurrentHashMap<>();
-    private static final LocalTrainingGrounds LOCAL = new LocalTrainingGrounds();
-
     private DrillService() { }
+
+    /** Install RTS as the executor behind the provider's TrainingAuthority (mod init). */
+    public static void installExecutor() {
+        TrainingGroundIntegration.installExecutor(new TrainingGroundIntegration.SessionExecutor() {
+            @Override public TrainingStartResult begin(UUID groupId, TrainingActivity activity, TrainingGroundLease lease) {
+                return beginForProvider(groupId, activity, lease);
+            }
+            @Override public boolean end(UUID groupId) {
+                if (!onServerThread() || !active(groupId)) return false;
+                stop(groupId, DrillStatus.PROVIDER_ENDED, true);
+                return true;
+            }
+            @Override public boolean active(UUID groupId) { return DrillService.active(groupId); }
+        });
+    }
 
     public static boolean isDrilling(UUID groupId) {
         Session s = groupId == null ? null : SESSIONS.get(groupId);
@@ -105,68 +114,93 @@ public final class DrillService {
 
     public static boolean active(UUID groupId) { return groupId != null && SESSIONS.containsKey(groupId); }
 
-    /** Snapshot status: Drilling / paused / Resting / Idle, with the explaining reason. */
-    public static Status status(UUID groupId) {
-        Session s = groupId == null ? null : SESSIONS.get(groupId);
-        if (s == null) {
-            Integer last = groupId == null ? null : LAST_REASON.get(groupId);
-            return last == null ? Status.IDLE : new Status(GroupBattleSnapshot.ACTIVITY_IDLE, last);
-        }
-        if (s.activity == TrainingActivity.REST) {
-            return new Status(s.pauseReason == DrillStatus.NONE ? GroupBattleSnapshot.ACTIVITY_RESTING
-                    : GroupBattleSnapshot.ACTIVITY_DRILL_PAUSED, s.pauseReason);
-        }
-        return new Status(s.pauseReason == DrillStatus.NONE ? GroupBattleSnapshot.ACTIVITY_DRILLING
-                : GroupBattleSnapshot.ACTIVITY_DRILL_PAUSED, s.pauseReason);
-    }
-
     // --- start / stop ---------------------------------------------------------------------
 
-    /** Owner request (validated packet or command). Returns a player-facing message. */
-    public static String start(ServerPlayer owner, UUID groupId, TrainingActivity activity) {
-        if (owner == null || groupId == null || activity == null) return "Nothing to train.";
-        ServerLevel level = owner.serverLevel();
-        List<AbstractRecruitEntity> members = members(level, groupId, owner.getUUID());
-        if (members.isEmpty()) return refuse(groupId, DrillStatus.NOT_LOADED);
-        if (activity == TrainingActivity.DRILL && !RTSServerConfig.DRILL_ENABLED.get()) return refuse(groupId, DrillStatus.DISABLED);
+    private record Candidate(ServerLevel level, UUID ownerId, List<AbstractRecruitEntity> members, Vec3 centre) { }
+
+    private static Candidate candidate(net.minecraft.server.MinecraftServer server, UUID groupId) {
+        for (ServerLevel level : server.getAllLevels()) {
+            UUID ownerId = null;
+            for (AbstractRecruitEntity member : RecruitSpatialIndex.group(level, groupId)) {
+                if (member.isAlive() && groupId.equals(member.getGroup()) && member.getOwnerUUID() != null) {
+                    ownerId = member.getOwnerUUID();
+                    break;
+                }
+            }
+            if (ownerId == null) continue;
+            List<AbstractRecruitEntity> members = members(level, groupId, ownerId);
+            if (!members.isEmpty()) return new Candidate(level, ownerId, members, centre(members));
+        }
+        return null;
+    }
+
+    /** The mechanics' own preconditions, shared by provider and administrator starts. */
+    private static int preconditions(Candidate c, UUID groupId, TrainingActivity activity, Session session) {
+        if (activity == TrainingActivity.DRILL && !RTSServerConfig.DRILL_ENABLED.get()) return DrillStatus.DISABLED;
         if (RoutedGroupManager.isGroupRouting(groupId) || BattleMechanicsManager.moraleState(groupId) == MoraleMath.State.ROUTED) {
-            return refuse(groupId, DrillStatus.ROUTED);
+            return DrillStatus.ROUTED;
         }
-        if (BattleMechanicsManager.threatened(groupId)) return refuse(groupId, DrillStatus.THREAT);
-        long now = level.getGameTime();
-        Vec3 centre = centre(members);
-        Session session = new Session(groupId, owner.getUUID(), activity, level.dimension(), now);
-        int participants = members.size();
+        if (BattleMechanicsManager.threatened(groupId)) return DrillStatus.THREAT;
+        session.participants = c.members().size();
         if (activity == TrainingActivity.DRILL) {
-            CommanderEntity officer = OfficerService.officer(level, groupId, owner.getUUID());
-            if (officer == null) return refuse(groupId, DrillStatus.NO_OFFICER);
-            if (officer.position().distanceTo(centre) > RTSServerConfig.COMMAND_RANGE.get()) return refuse(groupId, DrillStatus.OFFICER_AWAY);
+            CommanderEntity officer = OfficerService.officer(c.level(), groupId, c.ownerId());
+            if (officer == null) return DrillStatus.NO_OFFICER;
+            if (officer.position().distanceTo(c.centre()) > RTSServerConfig.COMMAND_RANGE.get()) return DrillStatus.OFFICER_AWAY;
             session.officerId = officer.getUUID();
-            participants = (int) members.stream().filter(m -> m != officer).count();
-            if (participants < MIN_DRILL_PARTICIPANTS) return refuse(groupId, DrillStatus.TOO_FEW);
+            session.participants = (int) c.members().stream().filter(m -> m != officer).count();
+            if (session.participants < MIN_DRILL_PARTICIPANTS) return DrillStatus.TOO_FEW;
         }
-        stop(groupId, DrillStatus.STOPPED, false);
-        int denial = authorize(level, session, centre, participants, now);
-        if (denial != DrillStatus.NONE) return refuse(groupId, denial);
-        session.participants = participants;
+        return DrillStatus.NONE;
+    }
+
+    /** Provider start: the only ordinary way a session begins. */
+    static TrainingStartResult beginForProvider(UUID groupId, TrainingActivity activity, TrainingGroundLease lease) {
+        if (!onServerThread()) return TrainingStartResult.refused(DrillStatus.code(DrillStatus.WRONG_THREAD), null);
+        var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+        if (groupId == null || activity == null || lease == null) return TrainingStartResult.refused("invalid_lease", "missing argument");
+        Candidate c = candidate(server, groupId);
+        if (c == null) return TrainingStartResult.refused(DrillStatus.code(DrillStatus.NOT_LOADED), null);
+        long now = c.level().getGameTime();
+        Session session = new Session(groupId, c.ownerId(), activity, c.level().dimension(), now);
+        int reason = preconditions(c, groupId, activity, session);
+        if (reason != DrillStatus.NONE) {
+            LAST_REASON.put(groupId, reason);
+            return TrainingStartResult.refused(DrillStatus.code(reason), DrillStatus.text(reason));
+        }
+        String problem = TrainingGroundIntegration.validateForStart(lease, request(session, c.centre(), session.participants, now));
+        if (problem != null) {
+            LAST_REASON.put(groupId, DrillStatus.INVALID_LEASE);
+            return TrainingStartResult.refused(DrillStatus.code(DrillStatus.INVALID_LEASE), problem);
+        }
+        stop(groupId, DrillStatus.STOPPED, true);
+        session.source = Source.PROVIDER;
+        session.lease = lease;
         SESSIONS.put(groupId, session);
         LAST_REASON.remove(groupId);
-        RecruitsRTSCameraMod.LOGGER.info("Regiment {} began {} ({}{})", groupId, activity,
-                session.source, session.lease == null ? "" : " " + session.lease.facilityId());
-        return activity == TrainingActivity.DRILL ? "The regiment begins drilling." : "The regiment makes camp and rests.";
+        RecruitsRTSCameraMod.LOGGER.info("Regiment {} began {} at {} (provider {})", groupId, activity,
+                lease.facilityId(), TrainingGroundIntegration.providerModId());
+        return TrainingStartResult.ok();
     }
 
-    /** Owner stop request. */
-    public static String stopByOwner(ServerPlayer owner, UUID groupId) {
-        Session s = groupId == null ? null : SESSIONS.get(groupId);
-        if (s == null || owner == null || !owner.getUUID().equals(s.ownerId)) return "That regiment is not drilling or resting.";
+    /** Administrator debug start (permission level 3, logged by the command). No lease, no provider. */
+    public static String startForAdmin(net.minecraft.server.MinecraftServer server, UUID groupId, TrainingActivity activity) {
+        if (server == null || groupId == null || activity == null) return "Nothing to train.";
+        Candidate c = candidate(server, groupId);
+        if (c == null) return "Cannot start: " + DrillStatus.text(DrillStatus.NOT_LOADED) + ".";
+        Session session = new Session(groupId, c.ownerId(), activity, c.level().dimension(), c.level().getGameTime());
+        int reason = preconditions(c, groupId, activity, session);
+        if (reason != DrillStatus.NONE) return "Cannot start: " + DrillStatus.text(reason) + ".";
         stop(groupId, DrillStatus.STOPPED, true);
-        return "Drill stopped.";
+        session.source = Source.ADMIN;
+        SESSIONS.put(groupId, session);
+        LAST_REASON.remove(groupId);
+        return "Debug " + activity.name().toLowerCase(java.util.Locale.ROOT) + " session started for "
+                + session.participants + " men.";
     }
 
-    private static String refuse(UUID groupId, int reason) {
-        LAST_REASON.put(groupId, reason);
-        return "Cannot train: " + DrillStatus.text(reason) + ".";
+    private static boolean onServerThread() {
+        var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+        return server != null && server.isSameThread();
     }
 
     /** End a session, flushing accrued time and releasing its lease exactly once. */
@@ -193,8 +227,6 @@ public final class DrillService {
         if (s != null && s.activity == TrainingActivity.DRILL) stop(groupId, DrillStatus.OFFICER_LOST, true);
     }
 
-    // --- authorization -------------------------------------------------------------------
-
     private static TrainingGroundRequest request(Session session, Vec3 centre, int participants, long now) {
         BlockPos pos = BlockPos.containing(centre);
         return new TrainingGroundRequest(session.groupId, session.ownerId, session.officerId,
@@ -202,49 +234,10 @@ public final class DrillService {
                 session.activity, now);
     }
 
-    private static List<LocalTrainingGrounds.Ground> localGrounds(ServerLevel level) {
-        List<LocalTrainingGrounds.Ground> out = new ArrayList<>();
-        for (RTSTrainingGroundSavedData.Ground g : RTSTrainingGroundSavedData.get(level).grounds()) {
-            out.add(new LocalTrainingGrounds.Ground(g.id(), g.dimension(), g.region(), g.capacity(), g.activities()));
-        }
-        return out;
-    }
-
-    /** Admin grounds first, then the trusted provider, then open field (drill only, if allowed). Fails closed. */
-    private static int authorize(ServerLevel level, Session session, Vec3 centre, int participants, long now) {
-        TrainingGroundRequest request = request(session, centre, participants, now);
-        TrainingGroundDecision local = LOCAL.reserve(localGrounds(level), request);
-        if (local instanceof TrainingGroundDecision.Granted granted) {
-            session.source = Source.LOCAL;
-            session.lease = granted.lease();
-            return DrillStatus.NONE;
-        }
-        boolean localFull = local instanceof TrainingGroundDecision.Denied d && "capacity".equals(d.code());
-        if (TrainingGroundIntegration.available()) {
-            TrainingGroundDecision answer = TrainingGroundIntegration.reserve(request);
-            if (answer instanceof TrainingGroundDecision.Granted granted) {
-                session.source = Source.PROVIDER;
-                session.lease = granted.lease();
-                return DrillStatus.NONE;
-            }
-            TrainingGroundDecision.Denied denied = (TrainingGroundDecision.Denied) answer;
-            if (localFull || "capacity".equals(denied.code())) return DrillStatus.GROUND_FULL;
-            return "no_facility".equals(denied.code()) ? DrillStatus.NO_GROUND : DrillStatus.REFUSED;
-        }
-        if (localFull) return DrillStatus.GROUND_FULL;
-        if (session.activity == TrainingActivity.DRILL && RTSServerConfig.ALLOW_FIELD_DRILL.get()) {
-            session.source = Source.FIELD;
-            return DrillStatus.NONE;
-        }
-        return DrillStatus.NO_GROUND;
-    }
-
     private static void release(Session session) {
         TrainingGroundLease lease = session.lease;
         session.lease = null;
-        if (lease == null) return;
-        if (session.source == Source.LOCAL) LOCAL.release(lease.token());
-        else if (session.source == Source.PROVIDER) TrainingGroundIntegration.release(lease.token());
+        if (lease != null && session.source == Source.PROVIDER) TrainingGroundIntegration.release(lease.token());
     }
 
     // --- cadence -------------------------------------------------------------------------
@@ -286,15 +279,12 @@ public final class DrillService {
             if (session.lease.expiresAt() - now < RENEW_MARGIN_TICKS) {
                 int participants = session.activity == TrainingActivity.DRILL ? Math.max(1, members.size() - 1) : members.size();
                 TrainingGroundRequest current = request(session, centre, participants, now);
-                TrainingGroundDecision answer = session.source == Source.LOCAL
-                        ? LOCAL.renew(localGrounds(level), session.lease, current)
-                        : TrainingGroundIntegration.renew(session.lease, current);
+                TrainingGroundDecision answer = TrainingGroundIntegration.renew(session.lease, current);
                 if (answer instanceof TrainingGroundDecision.Granted granted) {
                     session.lease = granted.lease();
                 } else {
                     TrainingGroundDecision.Denied denied = (TrainingGroundDecision.Denied) answer;
-                    stop(groupId, "outside".equals(denied.code()) ? DrillStatus.LEFT_GROUND
-                            : "capacity".equals(denied.code()) ? DrillStatus.GROUND_FULL : DrillStatus.REFUSED, true);
+                    stop(groupId, "outside".equals(denied.code()) ? DrillStatus.LEFT_GROUND : DrillStatus.REFUSED, true);
                     return;
                 }
             }
@@ -380,7 +370,6 @@ public final class DrillService {
                 + (s.pauseReason == DrillStatus.NONE ? "" : ", paused: " + DrillStatus.text(s.pauseReason));
     }
 
-    public static int localLeases() { return LOCAL.active(); }
     public static int sessions() { return SESSIONS.size(); }
 
     // --- helpers -------------------------------------------------------------------------
@@ -410,7 +399,6 @@ public final class DrillService {
     public static void onServerAboutToStart(ServerAboutToStartEvent event) {
         // The trusted provider must have registered during mod setup; the window closes now.
         TrainingGroundIntegration.closeRegistration();
-        LOCAL.clear();
     }
 
     @SubscribeEvent
@@ -418,6 +406,5 @@ public final class DrillService {
         for (UUID groupId : List.copyOf(SESSIONS.keySet())) stop(groupId, DrillStatus.STOPPED, true);
         SESSIONS.clear();
         LAST_REASON.clear();
-        LOCAL.clear();
     }
 }
