@@ -41,6 +41,13 @@ public final class InspectionLabelRenderer {
     private static final int MAX_LABELS = 1024;
     /** Vanilla icon edge in label pixels (spec: about 9-11). */
     static final int ICON = 10;
+    /** Text line height in label pixels: text sits directly above the anchor, the icon above it. */
+    private static final int TEXT_HEIGHT = 9;
+    /**
+     * Blocks above the hitbox top. The stack is drawn upward from this point, so the
+     * distance-scaled label can never grow down into a helmet.
+     */
+    private static final double HEAD_CLEARANCE = 0.7D;
     private static final int LIGHT = LightTexture.FULL_BRIGHT;
 
     private InspectionLabelRenderer() { }
@@ -79,7 +86,8 @@ public final class InspectionLabelRenderer {
             if (recruit == null || recruit.isRemoved() || !recruit.isAlive() || recruit.level() != MC.level) continue;
             // Interpolated like the entity renderer, so the label stays on the moving model.
             double x = Mth.lerp(partial, recruit.xo, recruit.getX());
-            double y = Mth.lerp(partial, recruit.yo, recruit.getY()) + recruit.getBbHeight() + 0.45D;
+            // Anchor clear of tall helmets and plumes; the label stack grows upward from here.
+            double y = Mth.lerp(partial, recruit.yo, recruit.getY()) + recruit.getBbHeight() + HEAD_CLEARANCE;
             double z = Mth.lerp(partial, recruit.zo, recruit.getZ());
             double distance = Math.sqrt(cameraPos.distanceToSqr(x, y, z));
             if (distance > MAX_DISTANCE) continue;
@@ -104,12 +112,12 @@ public final class InspectionLabelRenderer {
             RenderType iconType = RenderType.textSeeThrough(icon);
             VertexConsumer sprite = buffers.getBuffer(iconType);
             for (Placed p : placed) {
-                if (p.withIcon) texturedQuad(sprite, p.matrix, -ICON / 2.0F, -ICON - 1, ICON / 2.0F, -1);
+                if (p.withIcon) texturedQuad(sprite, p.matrix, -ICON / 2.0F, -TEXT_HEIGHT - ICON - 1, ICON / 2.0F, -TEXT_HEIGHT - 1);
             }
             buffers.endBatch(iconType);
         }
         for (Placed p : placed) {
-            font.drawInBatch(p.text, p.left, 0, p.colour, true, p.matrix, buffers,
+            font.drawInBatch(p.text, p.left, -TEXT_HEIGHT, p.colour, true, p.matrix, buffers,
                     Font.DisplayMode.SEE_THROUGH, 0, LIGHT);
         }
         buffers.endBatch();

@@ -53,7 +53,7 @@ Colours, used for the outline, the label border and the label text:
 
 **Labels:**
 - `client/InspectionLabelRenderer` draws them in the existing tactical world-render pass.
-- Each label is anchored to the interpolated entity position plus its height; mounted soldiers follow the rider.
+- Each label is anchored 0.7 blocks above the interpolated hitbox top, clear of tall helmets, and the icon-and-text stack grows upward from there, so the distance-scaled label never sinks into a helmet. Mounted soldiers follow the rider.
 - Labels face the camera, keep a clamped on-screen size, and are culled by the frustum and beyond 192 blocks. The outline stays visible regardless.
 - Since 0.27.0 a label is a vanilla icon of about 10 px centred above short, shadowed text in the diagnostic colour. There are no plates, backgrounds or custom textures (the old `textures/gui/inspection/*.png` files were removed).
 - Morale is text only, and the officer label has no icon.
