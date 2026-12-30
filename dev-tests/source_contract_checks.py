@@ -312,8 +312,10 @@ require(mounted_motion, "formationX / formationSpeed",
         "mounted velocity must follow the continuous shared formation vector")
 require(mounted_motion, "lateralCurrentX * 0.32D",
         "mounted slot correction must damp lateral overshoot")
-require(mounted_motion, "slotDistance > 1.5D ? 0.026D : 0.014D",
-        "mounted lateral authority must remain bounded relative to walking speed")
+require(mounted_motion, "Math.min(0.09D, 0.026D + 0.016D * (slotDistance - 1.5D))",
+        "mounted lateral authority must stay bounded yet let a far rider rejoin")
+require(mounted_motion, "clamp(catchUpScale, 1.0D, 1.25D)",
+        "mounted catch-up must remain a bounded allowance, never a launch")
 require(formation, "coherentExternalOrder(members)",
         "one transient Recruit flag must not cancel a whole formation")
 require(formation, "Math.ceil(members.size() * 0.60D)",
@@ -523,10 +525,12 @@ require(formation_packet, "packet.kind == FormationKind.CAVALRY_WEDGE || packet.
         "wedge and its square toggle must use one native formation controller")
 require(formation, "mover != recruit && (travelling || !arrived)",
         "mounted bodies must retain the route tangent through slow arrival cohesion")
-require(formation, "return 1.0D + 0.06D * Math.min(1.0D, (slotDistance - 0.85D) / 7.0D);",
+require(formation, "return 1.0D + 0.22D * Math.min(1.0D, (slotDistance - 1.25D) / 6.0D);",
         "mounted laggards need bounded catch-up instead of teleport-like surges")
-require(formation, "cohesionDistance = mountedMember ? 0.85D : 1.55D",
-        "mounted cohesion must tighten before the virtual centre resumes full pace")
+require(formation, "cohesionDistance = mountedMember ? 1.25D : 1.55D",
+        "mounted cohesion must tolerate ordinary horse jitter")
+require(formation, "double localRadius = mountedMember ? 14.0D : 2.75D;",
+        "a mounted laggard rejoins directly over a proven-clear line instead of chasing stale paths")
 require(formation, "if (slotError > cohesionDistance * cohesionDistance) laggards++",
         "terrain elevation differences must not count as formation insubordination")
 require(formation, "elevations.get((elevations.size() - 1) / 2)",
@@ -763,19 +767,27 @@ require(visibility, "BlockTags.LEAVES", "dense brush must conceal hostile format
 require(visibility, "BRUSH_REVEAL_RADIUS", "brush concealment must break at close identification range")
 require(visibility, "MAX_VISIBILITY_CACHE_ENTRIES = 8_192",
         "visibility pair caching must remain hard-bounded on large servers")
-require(visibility, "canDesignateGround(ServerPlayer player, BlockPos target)",
-        "strategic-fire ground visibility must be separate from entity brush concealment")
-require(source("src/main/java/ee/lastpagans/recruitsrtscamera/network/StrategicFirePacket.java"),
-        "RTSVision.canDesignateGround(sender, packet.targetBlock)",
-        "strategic fire must use terrain-only ground designation visibility")
+forbid(source("src/main/java/ee/lastpagans/recruitsrtscamera/network/StrategicFirePacket.java"),
+        "RTSVision.", "concealment must never refuse a bombardment order")
+forbid(attack_packet, "RTSVision.", "concealment must never refuse an attack order")
+forbid(source("src/main/java/ee/lastpagans/recruitsrtscamera/combat/RTSGroupAttackManager.java"),
+        "RTSVision.", "concealment must never cancel or filter an attack")
 forbid(visibility, "withinVision(", "distance radii must not hide formations on an open plain")
 forbid(server_config, "FOG_PLAYER_VISION_RADIUS", "distance-based player vision must remain removed")
 forbid(server_config, "FOG_RECRUIT_VISION_RADIUS", "distance-based formation vision must remain removed")
-require(server_config, "HIDDENNESS_BLOCK_TARGETING",
-        "terrain and brush hiddenness must remain independently configurable")
+pathfinder = source("src/main/java/ee/lastpagans/recruitsrtscamera/navigation/TacticalPathfinder.java")
+require(pathfinder, "finishDirect()", "a clear straight line must be returned as the route on open ground")
+require(pathfinder, "STEP_SLICE", "wide mounts must not be blocked by a one-block riser beside them")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/RecruitEatGoalMixin.java"),
+        "BattleMechanicsManager.inDanger(recruit)", "recruits must not stop to eat in battle")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/mixin/RecruitDeathPoofMixin.java"),
+        "DEATH_POOF_EVENT = 60", "recruit deaths must not emit the vanilla white poof")
+require(source("src/main/java/ee/lastpagans/recruitsrtscamera/effects/BlackPowderSmokeManager.java"), "com.deathmagneticlover16.boomstick.MusketBall", "Ye Olde Boomstick shots must receive RTS smoke")
+forbid(server_config, "HIDDENNESS_BLOCK_TARGETING",
+        "the concealed-target order restriction was removed; visibility only fades enemies")
 require(visibility_sync, "Map<UUID, Boolean>", "the server must synchronize per-formation visibility")
 require(client_visibility, "FADE_OUT_PER_TICK", "lost contacts must fade instead of popping out")
-require(overlay, "ClientEnemyVisibilityState.targetable", "hidden enemy banners must not remain targetable")
+forbid(overlay, "ClientEnemyVisibilityState.targetable", "concealment must not make an enemy banner unclickable")
 require(controller, "commanderAttackEntity(pressedTarget.getId());",
         "battlefield attacks must commit on mouse press")
 require(controller, "draggingFrontage = false;\n                        frontageStartGround = null;",
@@ -1230,9 +1242,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.28.1-server.1", "semantic version must be updated")
-require(controller, "0.28.1-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.28.1-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.29.0-server.1", "semantic version must be updated")
+require(controller, "0.29.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.29.0-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1335,4 +1347,4 @@ labels = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/Inspection
 forbid(labels, "textBackgroundSeeThrough", "overhead labels have no plates or backgrounds")
 forbid(labels, "textures/gui/inspection", "overhead labels use vanilla icons only")
 require(labels, "case MORALE -> null", "morale labels are text only")
-print("0.28.1-server.1 source contracts passed")
+print("0.29.0-server.1 source contracts passed")

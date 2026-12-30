@@ -8,7 +8,6 @@ import ee.lastpagans.recruitsrtscamera.compat.SiegeWeaponsCompat;
 import ee.lastpagans.recruitsrtscamera.combat.StrategicFireManager;
 import ee.lastpagans.recruitsrtscamera.combat.ThrowableWeaponManager;
 import ee.lastpagans.recruitsrtscamera.server.ServerPacketGuard;
-import ee.lastpagans.recruitsrtscamera.server.RTSVision;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -85,11 +84,6 @@ public record StrategicFirePacket(List<UUID> groupIds, BlockPos targetBlock, Vec
         if (sender.distanceToSqr(packet.target.x, packet.target.y, packet.target.z)
                 > MAX_TARGET_DISTANCE * MAX_TARGET_DISTANCE) {
             sender.displayClientMessage(Component.literal("That bombardment point is outside tactical range."), true);
-            return;
-        }
-        if (RTSVision.hiddenTargetChecksEnabled()
-                && !RTSVision.canDesignateGround(sender, packet.targetBlock)) {
-            sender.displayClientMessage(Component.literal("Terrain blocks line of sight to that bombardment point."), true);
             return;
         }
 

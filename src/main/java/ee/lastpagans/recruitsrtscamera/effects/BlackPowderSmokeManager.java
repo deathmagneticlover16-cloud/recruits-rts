@@ -30,6 +30,7 @@ import java.util.Map;
 @Mod.EventBusSubscriber(modid = RecruitsRTSCameraMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class BlackPowderSmokeManager {
     private static final String MUSKET_BULLET = "ewewukek.musketmod.BulletEntity";
+    private static final String BOOMSTICK_BALL = "com.deathmagneticlover16.boomstick.MusketBall";
     private static final String CANNONBALL = "com.camdenscottc.colonialcannons.projectile.CannonballEntity";
     private static final double SCALE = 0.85D;
     private static final int MAX_CLOUDS = 256;
@@ -48,7 +49,7 @@ public final class BlackPowderSmokeManager {
         String type = projectile.getClass().getName();
         // Smoke clouds are a shared server-owned list; shots fired from worker-thread entity
         // ticks are replayed on the server thread.
-        if (MUSKET_BULLET.equals(type)) ServerThreadGate.defer(level, () -> musket(level, projectile));
+        if (MUSKET_BULLET.equals(type) || BOOMSTICK_BALL.equals(type)) ServerThreadGate.defer(level, () -> musket(level, projectile));
         else if (CANNONBALL.equals(type)) ServerThreadGate.defer(level, () -> cannon(level, projectile));
     }
 

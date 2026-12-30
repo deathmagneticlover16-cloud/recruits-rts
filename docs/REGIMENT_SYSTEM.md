@@ -299,6 +299,15 @@ Forge's config correction drops removed keys on load and adds new keys with thei
 
 Removed in 0.28.0: `allowFieldDrill`, standalone training grounds (`recruits_rts_camera_training_grounds` is no longer read; leftover files are ignored), the drill request packet and every training control in the RTS interface.
 
+Changed in 0.29.0:
+- `[hiddenness] blockTargeting` was removed, along with the "concealed by terrain or dense brush" refusal. Attack and bombardment orders are never refused or cancelled because of concealment. Enemy formations still fade in and out with line of sight; that is only visual, and a fading enemy (or its banner) stays clickable.
+- No eating in battle. A soldier does not start a meal, and drops one in progress, while he has a target, was hurt by an enemy in the last five seconds, or his regiment is in combat or threatened. The native goal returns the food and shield to their slots.
+- Open-ground routes. When the straight line between the endpoints is a proven walkable surface, it is the route. Longer A* routes are smoothed from their far end first, so a long clear run no longer keeps the eight-way grid's kinks.
+- Wide mounts and stepped ground. A horse's legs need only a narrow footprint, and its body is tested above step height (nudged up to 0.3 blocks), so a one-block terrace riser beside it no longer invalidates the cell. Cavalry previously found no route over terraces and froze.
+- Mounted laggards. A rider within 14 blocks of his slot rides straight at it when the line is proven clear. Otherwise he routes to where the slot will be when he arrives, and is not re-routed until the slot has moved 5 blocks. Catch-up allowance is up to 1.22x, and lateral authority grows with distance. A rider counts as a laggard only beyond 1.25 blocks.
+- Recruit deaths no longer produce the vanilla white poof.
+- Ye Olde Boomstick (`ye_olde_boomstick`). The musket and rifle count as black-powder guns (64-block passive range, ranged eligibility, accuracy and rate of fire in stats, 7 kg weight); musket balls count as their ammunition. Each musket ball gets the RTS black-powder smoke. Boomstick's own smoke particle is dropped while this mod is installed; its muzzle sparks remain. Musket Rest (moving an idle long gun to the off hand) is not applied to Boomstick guns, because Boomstick has its own shouldered pose.
+
 Administrator debug commands (`/rts training ...`, permission level 3, every use logged): `status`, `start drill|rest` (debug session without a provider), `stop`, `advance <minutes>`, `set|add <capability> <value>`, `reset`, `officer inspect|set <domain> <value>|reset`, `provider`, `diagnostics`, and `test morale|exhaustion <targets> <value>` / `test shock <raw>`. Regiment commands act on the regiment of the recruit you look at.
 
 Saved data:

@@ -16,7 +16,6 @@ import ee.lastpagans.recruitsrtscamera.formation.FormationService;
 import ee.lastpagans.recruitsrtscamera.formation.FormationKind;
 import ee.lastpagans.recruitsrtscamera.movement.RTSMovementBoostManager;
 import ee.lastpagans.recruitsrtscamera.persistence.RTSGroupTacticsSavedData;
-import ee.lastpagans.recruitsrtscamera.server.RTSVision;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -370,10 +369,6 @@ public final class RTSGroupAttackManager {
             ServerLevel level = sender.serverLevel();
             Entity rawTarget = level.getEntity(state.targetEntityId);
             if (!(rawTarget instanceof LivingEntity target) || !target.isAlive() || target.isRemoved()) {
-                cancel(List.of(sourceGroupId));
-                continue;
-            }
-            if (RTSVision.hiddenTargetChecksEnabled() && !RTSVision.canSee(sender, target)) {
                 cancel(List.of(sourceGroupId));
                 continue;
             }
@@ -955,9 +950,6 @@ public final class RTSGroupAttackManager {
             Entity entity = level.getEntity(memberId);
             if (!(entity instanceof LivingEntity living) || !living.isAlive() || living.isRemoved()
                     || living == sender || living.distanceToSqr(sender) > maxSq) {
-                continue;
-            }
-            if (RTSVision.hiddenTargetChecksEnabled() && !RTSVision.canSee(sender, living)) {
                 continue;
             }
             result.add(living);

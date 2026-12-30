@@ -28,7 +28,8 @@ public final class MountedFormationMotion {
         }
         double slotDistance = Math.hypot(errorX, errorZ);
         // Catch-up is a small pace allowance, never a rubber-band launch.
-        double safeScale = clamp(catchUpScale, 1.0D, 1.06D);
+        // Up to a quarter faster for a rider who is genuinely far out of place.
+        double safeScale = clamp(catchUpScale, 1.0D, 1.25D);
         double requestedX;
         double requestedZ;
         if (formationSpeed > 1.0E-5D) {
@@ -40,13 +41,17 @@ public final class MountedFormationMotion {
             double lateralErrorZ = errorZ - travelZ * alongError;
             double lateralCurrentX = currentX - travelX * alongCurrent;
             double lateralCurrentZ = currentZ - travelZ * alongCurrent;
-            double along = formationSpeed + clamp(alongError * 0.10D, -0.07D, 0.11D);
+            double along = formationSpeed + clamp(alongError * 0.10D, -0.07D, 0.11D * safeScale);
             // Slot recovery may bend the forward trajectory, but must not become a visible
             // sideways slide. The former cap was almost half walking pace.
             double lateralX = lateralErrorX * 0.040D - lateralCurrentX * 0.32D;
             double lateralZ = lateralErrorZ * 0.040D - lateralCurrentZ * 0.32D;
             double lateralLength = Math.hypot(lateralX, lateralZ);
-            double lateralLimit = slotDistance > 1.5D ? 0.026D : 0.014D;
+            // Small errors stay a gentle bend (no visible drift); a rider several blocks
+            // to the side may close at up to ~1.8 blocks/s instead of taking ten seconds,
+            // which kept him a laggard long enough to be sent on a stale recovery path.
+            double lateralLimit = slotDistance <= 1.5D ? 0.017D
+                    : Math.min(0.09D, 0.026D + 0.016D * (slotDistance - 1.5D));
             if (lateralLength > lateralLimit) {
                 lateralX *= lateralLimit / lateralLength;
                 lateralZ *= lateralLimit / lateralLength;

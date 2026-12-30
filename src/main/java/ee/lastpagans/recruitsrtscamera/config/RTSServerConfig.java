@@ -17,7 +17,6 @@ public final class RTSServerConfig {
     public static final ForgeConfigSpec.IntValue MAX_ROUTE_WAYPOINTS;
     public static final ForgeConfigSpec.IntValue MAX_GROUPS_PER_ORDER;
     public static final ForgeConfigSpec.IntValue MAX_RECRUITS_PER_ORDER;
-    public static final ForgeConfigSpec.BooleanValue HIDDENNESS_BLOCK_TARGETING;
     public static final ForgeConfigSpec.BooleanValue DRILL_ENABLED;
     public static final ForgeConfigSpec.DoubleValue TRAINING_RATE_SCALE;
     public static final ForgeConfigSpec.DoubleValue DRILL_HUNGER_PER_MINUTE;
@@ -113,11 +112,6 @@ public final class RTSServerConfig {
                 .defineInRange("maxRecruitsPerOrder", 8192, 512, 16384);
         BUILDER.pop();
 
-        BUILDER.push("hiddenness");
-        HIDDENNESS_BLOCK_TARGETING = BUILDER
-                .comment("Reject attacks against formations concealed by terrain or dense brush. Visibility has no distance radius.")
-                .define("blockTargeting", true);
-        BUILDER.pop();
 
         // 0.25.0: the former [formationDoctrine] section was removed. Named formations no
         // longer grant flat bonuses; Forge drops the stale key from existing files on load and

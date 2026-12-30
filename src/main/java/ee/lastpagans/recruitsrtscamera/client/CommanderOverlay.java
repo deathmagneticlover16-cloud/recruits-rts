@@ -1089,7 +1089,6 @@ public final class CommanderOverlay {
         }
         if (enemyBannersVisible()) {
             for (RTSCommandFacade.EnemyBannerView view : RTSCommandFacade.enemyBanners()) {
-                if (!ClientEnemyVisibilityState.targetable(view.groupId())) continue;
                 Bounds bounds = bannerBounds(view.centerX(), view.anchorY(), view.centerZ(), layout);
                 if (bounds != null) result.add(new BannerHitbox(bounds, true, view.groupId(), view.representativeEntityId()));
             }

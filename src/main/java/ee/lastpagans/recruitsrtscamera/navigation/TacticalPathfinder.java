@@ -456,8 +456,39 @@ public final class TacticalPathfinder {
         return new Cell(water.immutable(), feet, false, true, swimRun);
     }
 
+    /** Height of the body slice a mover can step over (or ride up) rather than squeeze past. */
+    private static final double STEP_SLICE = 1.05D;
+    private static final double NARROW_FOOTPRINT = 0.60D;
+    private static final double[] WIDE_NUDGES = {0.0D, 0.3D, -0.3D};
+
+    /**
+     * Clearance at a standing point. A wide mover (a horse is 1.4 blocks) is tested in two
+     * slices: its legs need only a narrow footprint, because a one-block riser beside it is a
+     * step it walks up, not a wall; its body above step height needs the full width, nudged up
+     * to 0.3 blocks inside the cell, because a horse stands off-centre beside a wall. Testing
+     * the full box at the cell centre rejected every cell next to a terrace riser, so cavalry
+     * found no route over stepped ground and the formation never moved. Ordinary
+     * soldiers are narrow, so for them this is the same single-box test as before.
+     */
     private static boolean collisionFree(ServerLevel level, Mob mover, Vec3 feet) {
-        AABB destination = destinationBox(mover, feet).deflate(0.025D);
+        AABB full = destinationBox(mover, feet);
+        if (full.getXsize() <= 1.0D) return boxFree(level, mover, full.deflate(0.025D));
+        double half = NARROW_FOOTPRINT * 0.5D;
+        AABB legs = new AABB(feet.x - half, full.minY, feet.z - half,
+                feet.x + half, Math.min(full.maxY, full.minY + STEP_SLICE), feet.z + half);
+        if (!boxFree(level, mover, legs.deflate(0.025D))) return false;
+        if (full.maxY <= full.minY + STEP_SLICE) return true;
+        AABB body = new AABB(full.minX, full.minY + STEP_SLICE, full.minZ, full.maxX, full.maxY, full.maxZ)
+                .deflate(0.025D);
+        for (double nx : WIDE_NUDGES) {
+            for (double nz : WIDE_NUDGES) {
+                if (boxFree(level, mover, body.move(nx, 0.0D, nz))) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean boxFree(ServerLevel level, Mob mover, AABB destination) {
         BlockPos min = BlockPos.containing(destination.minX, destination.minY, destination.minZ);
         BlockPos max = BlockPos.containing(destination.maxX - 1.0E-5D,
                 destination.maxY - 1.0E-5D, destination.maxZ - 1.0E-5D);
@@ -583,6 +614,7 @@ public final class TacticalPathfinder {
         private int scanIndex;
         private int from;
         private int candidate = -1;
+        private int triedFar = -1;
         private int finalizeIndex;
         private boolean constrained;
         private SegmentProbe segmentProbe;
@@ -662,7 +694,13 @@ public final class TacticalPathfinder {
                 return true;
             }
             while (from < routeCells.size() - 1) {
-                if (candidate < 0) candidate = Math.min(routeCells.size() - 1, from + 48);
+                if (candidate < 0) {
+                    // Try the far end first so a long clear run never keeps the grid's kinks;
+                    // fall back to the bounded window when it is blocked.
+                    candidate = triedFar == from ? Math.min(routeCells.size() - 1, from + 48)
+                            : routeCells.size() - 1;
+                    if (candidate == routeCells.size() - 1) triedFar = from;
+                }
                 if (candidate <= from + 1) {
                     accept(from + 1);
                     continue;
@@ -675,7 +713,8 @@ public final class TacticalPathfinder {
                     }
                 }
                 if (containsAnchor) {
-                    candidate--;
+                    if (candidate == routeCells.size() - 1 && candidate > from + 48) candidate = -1;
+                    else candidate--;
                     continue;
                 }
                 if (segmentProbe == null) {
@@ -685,6 +724,7 @@ public final class TacticalPathfinder {
                 if (safe == null) return false;
                 segmentProbe = null;
                 if (safe) accept(candidate);
+                else if (candidate == routeCells.size() - 1 && candidate > from + 48) candidate = -1;
                 else candidate--;
                 if (System.nanoTime() >= deadlineNanos) return false;
             }
@@ -772,6 +812,8 @@ public final class TacticalPathfinder {
         private boolean initialized;
         private boolean finished;
         private RouteBuildSession routeBuild;
+        private SegmentProbe directProbe;
+        private boolean directTried;
         private Route result = Route.EMPTY;
 
         private SearchSession(ServerLevel level, Mob mover, Vec3 startPosition, Vec3 destination, int maxVisited) {
@@ -793,6 +835,21 @@ public final class TacticalPathfinder {
             if (routeBuild != null) return advanceBuild(deadlineNanos);
             long sliceStarted = System.nanoTime();
             if (!initialized && !initialize()) return true;
+            if (!directTried) {
+                // Open ground first: when the straight line between the endpoints is a proven
+                // walkable surface, that line is the route. A* on an eight-way grid otherwise
+                // returns an octile staircase whose windowed smoothing leaves a crease on a
+                // perfectly flat plain.
+                if (directProbe == null) directProbe = new SegmentProbe(start.position, goal.position);
+                Boolean clear = directProbe.advance(level, mover, deadlineNanos);
+                if (clear == null) return false;
+                directTried = true;
+                directProbe = null;
+                if (clear) {
+                    finishDirect();
+                    return true;
+                }
+            }
 
             while (!open.isEmpty() && visited < maxVisited) {
                 if ((visited & 3) == 0 && System.nanoTime() >= deadlineNanos) {
@@ -855,6 +912,23 @@ public final class TacticalPathfinder {
             startTerrainRevision = TacticalTerrainRevisions.revisionAt(level, startPosition);
             goalTerrainRevision = TacticalTerrainRevisions.revisionAt(level, destination);
             return true;
+        }
+
+        private void finishDirect() {
+            Map<Long, Long> revisions = new HashMap<>();
+            double length = Math.hypot(goal.position.x - start.position.x, goal.position.z - start.position.z);
+            int steps = Math.max(1, (int) Math.ceil(length / 8.0D));
+            for (int i = 0; i <= steps; i++) {
+                long region = TacticalTerrainRevisions.regionKey(start.position.lerp(goal.position, i / (double) steps));
+                revisions.putIfAbsent(region, TacticalTerrainRevisions.revisionForRegion(level, region));
+            }
+            List<Vec3> points = horizontalDistanceSq(start.position, goal.position) < 1.0E-4D
+                    ? List.of(goal.position) : List.of(start.position, goal.position);
+            result = new Route(points, true, false, Map.copyOf(revisions));
+            open.clear();
+            cost.clear();
+            cells.clear();
+            finished = true;
         }
 
         private void cancelForTerrainChange() {

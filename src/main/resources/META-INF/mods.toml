@@ -90,6 +90,13 @@ ordering="AFTER"
 side="BOTH"
 
 [[dependencies.${mod_id}]]
+modId="ye_olde_boomstick"
+mandatory=false
+versionRange="[1.5,)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
 modId="colonialcannons"
 mandatory=false
 versionRange="[1.0,)"

@@ -1320,10 +1320,6 @@ public final class RTSCameraController {
             setStatus("That bombardment point is outside the tactical radius.");
             return;
         }
-        if (!isClientVisible(Vec3.atCenterOf(target))) {
-            setStatus("That bombardment point is concealed by terrain or dense brush.");
-            return;
-        }
         RTSCameraNetwork.CHANNEL.sendToServer(new StrategicFirePacket(
                 new ArrayList<>(SELECTED_GROUPS), target, exactTarget
         ));
@@ -2049,7 +2045,7 @@ public final class RTSCameraController {
         List<LivingEntity> candidates = clientBattlefieldSnapshot().livingEntities();
         for (LivingEntity living : candidates) {
             if (!search.intersects(living.getBoundingBox())) continue;
-            if (!isAttackableTarget(living) || !isClientVisible(living.position())) {
+            if (!isAttackableTarget(living)) {
                 continue;
             }
             Optional<Vec3> hit = living.getBoundingBox().inflate(0.15D).clip(ray.start(), ray.end());
@@ -2069,11 +2065,11 @@ public final class RTSCameraController {
         // High-altitude RTS assist is screen-space authoritative. Requiring a second
         // inflated world-ray intersection after the projected body was already under the
         // cursor left gaps between formation members and made attack clicks fall through
-        // into move orders. Hidden enemy groups were rejected above by isAttackableTarget.
+        // into move orders. Any enemy can be targeted; concealment no longer restricts orders.
         double bestAssistDistance = Double.POSITIVE_INFINITY;
         double bestAssistDepth = Double.POSITIVE_INFINITY;
         for (LivingEntity living : candidates) {
-            if (!isAttackableTarget(living) || !isClientVisible(living.position())) {
+            if (!isAttackableTarget(living)) {
                 continue;
             }
             AABB box = living.getBoundingBox();
@@ -2125,10 +2121,6 @@ public final class RTSCameraController {
 
     public static float fogHiddenFactor(Vec3 target) {
         return fogHiddenFactor(target, fogVisionSources());
-    }
-
-    private static boolean isClientVisible(Vec3 target) {
-        return true;
     }
 
     private static double square(double value) {
@@ -2439,8 +2431,6 @@ public final class RTSCameraController {
                 && MC.player.getUUID().equals(recruit.getOwnerUUID())) {
             return false;
         }
-        if (target instanceof AbstractRecruitEntity recruit && recruit.getGroup() != null
-                && !ClientEnemyVisibilityState.targetable(recruit.getGroup())) return false;
         return !MC.player.isAlliedTo(target);
     }
 
@@ -2605,7 +2595,7 @@ public final class RTSCameraController {
         int textX = panelX + 9;
         int textWidth = panelWidth - 16;
         int y = panelY + 7;
-        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.28.1-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
+        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.29.0-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
         y += lineHeight;
         drawHudLine(graphics,
                 (commandCursor ? "COMMAND" : "CAMERA LOOK") + " · " + SELECTED_GROUPS.size()

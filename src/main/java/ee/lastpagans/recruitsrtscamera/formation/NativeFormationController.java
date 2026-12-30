@@ -626,7 +626,7 @@ public final class NativeFormationController {
             else {
                 state.locked.remove(recruit.getUUID());
                 RecruitRuntimeRegistry.brain(recruit).markMoving(level.getGameTime());
-                double cohesionDistance = mountedMember ? 0.85D : 1.55D;
+                double cohesionDistance = mountedMember ? 1.25D : 1.55D;
                 if (slotError > cohesionDistance * cohesionDistance) laggards++;
             }
         }
@@ -774,9 +774,10 @@ public final class NativeFormationController {
 
     static double catchUpScale(double slotDistance, boolean mounted) {
         if (mounted) {
-            // MountedFormationMotion clamps to 1.06 to avoid the old lateral cavalry drift.
-            if (slotDistance <= 0.85D) return 1.0D;
-            return 1.0D + 0.06D * Math.min(1.0D, (slotDistance - 0.85D) / 7.0D);
+            // Small errors keep the exact formation pace (no drift); a rider well out of
+            // place gets a real allowance so he can rejoin instead of trailing forever.
+            if (slotDistance <= 1.25D) return 1.0D;
+            return 1.0D + 0.22D * Math.min(1.0D, (slotDistance - 1.25D) / 6.0D);
         }
         if (slotDistance <= 1.55D) return 1.0D;
         return 1.0D + 0.25D * Math.min(1.0D, (slotDistance - 1.55D) / 6.5D);
@@ -858,8 +859,13 @@ public final class NativeFormationController {
         // pull a member toward the outside edge of a stair.
         // Direct spring steering is only for final, local slot adjustment. A real
         // laggard follows a route; it does not slide diagonally toward a moving magnet.
+        // A mounted laggard rejoins by riding straight at his moving slot whenever the line
+        // is proven clear (up to 14 blocks). Sending him on an A* route to where the slot
+        // was made riders overshoot, turn back and chase again: the laggard loop.
+        boolean mountedMember = mover != recruit;
+        double localRadius = mountedMember ? 14.0D : 2.75D;
         boolean localCandidate = !dispersed && RTSServerConfig.LOCAL_STEERING.get()
-                && horizontal <= 2.75D * 2.75D && vertical <= 1.35D;
+                && horizontal <= localRadius * localRadius && vertical <= 1.35D;
         Boolean directSafety = localCandidate ? agent.canSteerDirect(level, mover, desired, now) : Boolean.FALSE;
         boolean fallenBehind = desired.y - mover.getY() > 0.72D;
         boolean direct = Boolean.TRUE.equals(directSafety);
@@ -895,7 +901,9 @@ public final class NativeFormationController {
         }
         // Moving slots must not invalidate individual paths every few ticks. Replan only
         // after a material route change; the final desired slot is still followed live.
-        double goalTolerance = dispersed ? 1.50D : 2.50D;
+        // A marching slot moves continuously; a mounted route is only replaced once the slot
+        // has moved well away from it, otherwise the rider replans before he can follow it.
+        double goalTolerance = dispersed ? 1.50D : mountedMember && slotMoving ? 5.0D : 2.50D;
         boolean goalChanged = agent.goal == null || agent.goal.distanceToSqr(desired) > goalTolerance * goalTolerance;
         boolean needsPath = agent.path.points().isEmpty() || agent.index >= agent.path.points().size()
                 || goalChanged || !agent.path.isValid(level);
@@ -905,12 +913,17 @@ public final class NativeFormationController {
             // laggards, so half the line collected in a circling central moshpit instead
             // of ever being released to their real slots. TacticalPathfinder applies the
             // same support, fluid and canyon checks to these per-slot routes.
+            // Lead a moving slot: route to where it will be when the rider gets there.
+            // agent.goal keeps the slot itself, so the lead does not read as a moved goal.
             Vec3 pathGoal = desired;
+            double leadTicks = mountedMember && slotMoving ? Math.min(60.0D, Math.sqrt(horizontal) / 0.35D) : 0.0D;
+            Vec3 routeTarget = leadTicks > 0.0D
+                    ? desired.add(slotVelocity.x * leadTicks, 0.0D, slotVelocity.z * leadTicks) : desired;
             long pathGeneration = agent.pathGeneration;
             RecruitAIScheduler.Priority priority = catchUpScale > 1.0D
                     ? RecruitAIScheduler.Priority.HIGH : RecruitAIScheduler.Priority.MEDIUM;
             TacticalPathfinder.SearchSession search = TacticalPathfinder.begin(
-                    level, mover, mover.position(), pathGoal, MAX_AGENT_SEARCH);
+                    level, mover, mover.position(), routeTarget, MAX_AGENT_SEARCH);
             agent.pathPending = RecruitAIScheduler.submitIncremental(
                     priority,
                     RecruitAIScheduler.WorkType.AGENT_PATH,

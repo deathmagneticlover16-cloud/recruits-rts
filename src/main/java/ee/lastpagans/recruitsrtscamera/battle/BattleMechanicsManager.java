@@ -733,6 +733,21 @@ public final class BattleMechanicsManager {
         return state != null && state.threatened;
     }
 
+    /**
+     * Whether a soldier must not stop to eat: he was hurt by an enemy in the last five seconds,
+     * has a target, or his regiment is in a combat session or has enemies in threat range.
+     * (Native Recruits eats to heal whenever the target is empty, which under archer fire meant
+     * lowering the shield and dying.)
+     */
+    public static boolean inDanger(AbstractRecruitEntity recruit) {
+        if (recruit == null) return false;
+        if (recruit.getTarget() != null) return true;
+        if (recruit.getLastHurtByMob() != null
+                && recruit.tickCount - recruit.getLastHurtByMobTimestamp() < RECENT_DAMAGE_TICKS) return true;
+        UUID groupId = recruit.getGroup();
+        return groupId != null && (COMBAT.containsKey(groupId) || threatened(groupId));
+    }
+
     /** Wavering regiments refuse to start a charge and hold ranks less well. */
     public static boolean isWavering(UUID groupId) { return moraleState(groupId) == MoraleMath.State.WAVERING; }
 
