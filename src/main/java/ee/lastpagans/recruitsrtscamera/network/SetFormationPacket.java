@@ -2,7 +2,6 @@ package ee.lastpagans.recruitsrtscamera.network;
 
 import ee.lastpagans.recruitsrtscamera.server.ServerPacketGuard;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
-import ee.lastpagans.recruitsrtscamera.compat.OrderRelayCompat;
 import ee.lastpagans.recruitsrtscamera.compat.SiegeWeaponsCompat;
 import ee.lastpagans.recruitsrtscamera.compat.SmallShipsCompat;
 import ee.lastpagans.recruitsrtscamera.formation.FormationKind;
@@ -55,24 +54,14 @@ public record SetFormationPacket(List<UUID> groupIds, FormationKind kind) {
 
     public static void handle(SetFormationPacket packet, Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
-        if (packet.kind == FormationKind.CAVALRY_WEDGE || packet.kind == FormationKind.SQUARE) {
-            // Wedge and its Square toggle are one native RTS state transition. Sending Square
-            // through another formation controller can leave the native wedge alive underneath,
-            // causing both systems to steer the same mounts into a distorted triangle.
-            context.enqueueWork(() -> execute(packet, context.getSender()));
-            context.setPacketHandled(true);
-            return;
-        }
-        String relayCommand = relayCommand(packet.kind);
-        context.enqueueWork(() -> OrderRelayCompat.executeOrRelay(
-                context, packet.groupIds(), relayCommand,
-                () -> execute(packet, context.getSender())
-        ));
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), packet));
         context.setPacketHandled(true);
     }
 
-    private static void execute(SetFormationPacket packet, ServerPlayer sender) {
-        if (!ServerPacketGuard.allow(sender) || packet.groupIds.isEmpty()) {
+    static void execute(SetFormationPacket packet, ServerPlayer sender) {
+        if (packet.groupIds.isEmpty()) {
             return;
         }
         RouteManager.cancel(sender, packet.groupIds);
@@ -86,9 +75,11 @@ public record SetFormationPacket(List<UUID> groupIds, FormationKind kind) {
         for (Map.Entry<UUID, List<AbstractRecruitEntity>> entry : groups.entrySet()) {
             UUID groupId = entry.getKey();
             List<AbstractRecruitEntity> allRecruits = entry.getValue();
-            if (packet.kind == FormationKind.CAVALRY_WEDGE) {
-                long cavalry = allRecruits.stream().filter(RTSMovementBoostManager::isCavalry).count();
-                if (cavalry * 2 <= allRecruits.size()) continue;
+            // The same server rule as the menu and the request, checked again on delivery.
+            String refusal = ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.refusal(packet.kind, allRecruits);
+            if (refusal != null) {
+                sender.displayClientMessage(Component.literal(refusal), true);
+                continue;
             }
             FormationService.remember(sender.serverLevel(), groupId, packet.kind);
 
@@ -145,19 +136,4 @@ public record SetFormationPacket(List<UUID> groupIds, FormationKind kind) {
             ), true);
         }
     }
-    private static String relayCommand(FormationKind kind) {
-        return switch (kind) {
-            case MARCH -> "formation_march";
-            case LINE -> "formation_line";
-            case SQUARE -> "formation_square";
-            case TRIANGLE -> "formation_wedge";
-            case RING -> "formation_h_circle";
-            case CIRCLE -> "formation_circle";
-            case HOLLOW_SQUARE -> "formation_h_square";
-            case VEE -> "formation_vee";
-            case BUBBLE -> "formation_none";
-            case CAVALRY_WEDGE -> "formation_wedge";
-        };
-    }
-
 }

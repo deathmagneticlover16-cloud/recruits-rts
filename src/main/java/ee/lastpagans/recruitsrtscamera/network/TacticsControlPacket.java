@@ -2,7 +2,6 @@ package ee.lastpagans.recruitsrtscamera.network;
 
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import ee.lastpagans.recruitsrtscamera.combat.TacticalOrders;
-import ee.lastpagans.recruitsrtscamera.compat.OrderRelayCompat;
 import ee.lastpagans.recruitsrtscamera.server.ServerPacketGuard;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
@@ -31,15 +30,13 @@ public record TacticsControlPacket(List<UUID> groupIds, Action action) {
         return new TacticsControlPacket(ids, b.readEnum(Action.class));
     }
     public static void handle(TacticsControlPacket p, Supplier<NetworkEvent.Context> supplier) {
-        var context = supplier.get();
-        String relay = p.action == Action.MOUNT || p.action == Action.SKIRMISH_ON
-                ? "order_forward" : "order_move_and_hold";
-        context.enqueueWork(() -> OrderRelayCompat.executeOrRelay(context, p.groupIds, relay,
-                () -> execute(p, context.getSender())));
+        NetworkEvent.Context context = supplier.get();
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), p));
         context.setPacketHandled(true);
     }
-    private static void execute(TacticsControlPacket p, ServerPlayer sender) {
-        if (!ServerPacketGuard.allow(sender)) return;
+    static void execute(TacticsControlPacket p, ServerPlayer sender) {
         Map<UUID, List<AbstractRecruitEntity>> groups = ServerGroupResolver.resolve(sender, p.groupIds);
         if (groups.isEmpty()) return;
         if (p.action == Action.WITHDRAW) {

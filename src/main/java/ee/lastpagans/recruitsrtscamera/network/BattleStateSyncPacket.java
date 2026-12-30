@@ -94,6 +94,7 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
                 if (officer.name() != null) buffer.writeUtf(clip(officer.name()), MAX_NAME);
                 buffer.writeBoolean(officer.loaded());
             }
+            buffer.writeByte(s.formationEligibility() & 0xFF);
         }
     }
 
@@ -161,9 +162,10 @@ public record BattleStateSyncPacket(Map<UUID, GroupBattleSnapshot> groups) {
                 String name = buffer.readBoolean() ? buffer.readUtf(MAX_NAME) : null;
                 officer = new GroupBattleSnapshot.OfficerView(officerId, name, buffer.readBoolean());
             }
+            int eligibility = buffer.readUnsignedByte();
             groups.put(id, new GroupBattleSnapshot(current, baseline, routed, morale, moraleState, cohesion,
                     exhaustion, ammo, missileShare, capabilities, weight, capacity, ratio, encumbrance, food,
-                    experience, order, chargePhase, reasons, modifiers, officer));
+                    experience, order, chargePhase, reasons, modifiers, officer, eligibility));
         }
         return new BattleStateSyncPacket(groups);
     }

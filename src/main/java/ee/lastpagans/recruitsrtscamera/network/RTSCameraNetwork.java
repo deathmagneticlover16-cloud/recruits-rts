@@ -6,7 +6,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class RTSCameraNetwork {
-    private static final String PROTOCOL = "rts-camera-171";
+    private static final String PROTOCOL = "rts-camera-172";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RecruitsRTSCameraMod.MOD_ID, "main"),
@@ -45,7 +45,8 @@ public final class RTSCameraNetwork {
         CHANNEL.registerMessage(id++, BodyguardFollowCommandPacket.class, BodyguardFollowCommandPacket::encode, BodyguardFollowCommandPacket::decode, BodyguardFollowCommandPacket::handle);
         CHANNEL.registerMessage(id++, BodyguardCarryPacket.class, BodyguardCarryPacket::encode, BodyguardCarryPacket::decode, BodyguardCarryPacket::handle);
         CHANNEL.registerMessage(id++, RTSModeStatePacket.class, RTSModeStatePacket::encode, RTSModeStatePacket::decode, RTSModeStatePacket::handle);
-        CHANNEL.registerMessage(id++, AdvisorEventPacket.class, AdvisorEventPacket::encode, AdvisorEventPacket::decode, AdvisorEventPacket::handle);
+        CHANNEL.registerMessage(id++, OfficerReportPacket.class, OfficerReportPacket::encode, OfficerReportPacket::decode, OfficerReportPacket::handle,
+                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, BattleStateSyncPacket.class, BattleStateSyncPacket::encode, BattleStateSyncPacket::decode, BattleStateSyncPacket::handle);
         CHANNEL.registerMessage(id++, TacticsControlPacket.class, TacticsControlPacket::encode, TacticsControlPacket::decode, TacticsControlPacket::handle,
                 java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER));
@@ -89,9 +90,18 @@ public final class RTSCameraNetwork {
                 CameraSoundPacket::encode, CameraSoundPacket::decode,
                 CameraSoundPacket::handle,
                 java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT));
-        CHANNEL.registerMessage(id, LancePoseSyncPacket.class,
+        CHANNEL.registerMessage(id++, LancePoseSyncPacket.class,
                 LancePoseSyncPacket::encode, LancePoseSyncPacket::decode,
                 LancePoseSyncPacket::handle,
                 java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, CommandFeedPacket.class,
+                CommandFeedPacket::encode, CommandFeedPacket::decode, CommandFeedPacket::handle,
+                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, PendingOrdersSyncPacket.class,
+                PendingOrdersSyncPacket::encode, PendingOrdersSyncPacket::decode, PendingOrdersSyncPacket::handle,
+                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id, AggroStancePacket.class,
+                AggroStancePacket::encode, AggroStancePacket::decode, AggroStancePacket::handle,
+                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER));
     }
 }

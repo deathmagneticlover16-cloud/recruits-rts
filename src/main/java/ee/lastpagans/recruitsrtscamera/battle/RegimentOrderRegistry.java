@@ -41,6 +41,23 @@ public final class RegimentOrderRegistry {
         return RoutedGroupManager.isVoluntary(groupId) ? Command.WITHDRAWING : Command.ROUTED;
     }
 
+    /** The verdict this regiment would give the order now, without recording anything. */
+    public static Verdict verdict(UUID groupId, Order order) {
+        return RegimentOrders.accept(command(groupId), order,
+                order != Order.CHARGE || (ChargeManager.mayCharge(groupId) && !BattleMechanicsManager.isWavering(groupId)));
+    }
+
+    /** Short reason for the command log ("Routing", "Withdrawing"). */
+    public static String shortReason(Verdict verdict) {
+        return switch (verdict) {
+            case REJECTED_ROUTED -> "Routing";
+            case REJECTED_WITHDRAWING -> "Withdrawing";
+            case REJECTED_CHARGE_RECOVERING -> "Recovering from charge";
+            case REJECTED_INVALID -> "Invalid order";
+            case ACCEPTED -> "";
+        };
+    }
+
     /**
      * Validate and record a routine order. Returns true when the caller may execute it; on a
      * rejection the sender gets a reason message (one per call, not per group).

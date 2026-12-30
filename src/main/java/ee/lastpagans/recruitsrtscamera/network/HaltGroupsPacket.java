@@ -3,7 +3,6 @@ package ee.lastpagans.recruitsrtscamera.network;
 import ee.lastpagans.recruitsrtscamera.combat.RTSGroupAttackManager;
 import ee.lastpagans.recruitsrtscamera.movement.RTSMovementBoostManager;
 
-import ee.lastpagans.recruitsrtscamera.compat.OrderRelayCompat;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.CaptainEntity;
 import com.talhanation.recruits.entities.SiegeEngineerEntity;
@@ -48,15 +47,14 @@ public record HaltGroupsPacket(List<UUID> groupIds) {
 
     public static void handle(HaltGroupsPacket packet, Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
-        context.enqueueWork(() -> OrderRelayCompat.executeOrRelay(
-                context, packet.groupIds(), "order_move_and_hold",
-                () -> execute(packet, context.getSender())
-        ));
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), packet));
         context.setPacketHandled(true);
     }
 
-    private static void execute(HaltGroupsPacket packet, ServerPlayer sender) {
-        if (!ServerPacketGuard.allow(sender) || packet.groupIds.isEmpty()) {
+    static void execute(HaltGroupsPacket packet, ServerPlayer sender) {
+        if (packet.groupIds.isEmpty()) {
             return;
         }
         Map<UUID, List<AbstractRecruitEntity>> groups = ServerGroupResolver.resolve(sender, packet.groupIds);

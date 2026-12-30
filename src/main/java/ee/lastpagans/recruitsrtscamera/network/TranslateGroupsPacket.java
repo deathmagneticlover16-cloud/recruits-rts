@@ -45,13 +45,15 @@ public record TranslateGroupsPacket(List<UUID> groupIds, Vec3 delta) {
 
     public static void handle(TranslateGroupsPacket packet, Supplier<NetworkEvent.Context> supplier) {
         NetworkEvent.Context context = supplier.get();
-        context.enqueueWork(() -> execute(packet, context.getSender()));
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), packet));
         context.setPacketHandled(true);
     }
 
-    private static void execute(TranslateGroupsPacket packet, ServerPlayer sender) {
+    static void execute(TranslateGroupsPacket packet, ServerPlayer sender) {
         Vec3 delta = packet.delta;
-        if (!ServerPacketGuard.allow(sender) || packet.groupIds.isEmpty() || delta == null
+        if (packet.groupIds.isEmpty() || delta == null
                 || !Double.isFinite(delta.x) || !Double.isFinite(delta.y) || !Double.isFinite(delta.z)
                 || delta.lengthSqr() > 576.0D * 576.0D) return;
         if (RTSGroupAttackManager.rejectMoveDuringCombatGrace(sender, packet.groupIds)) return;

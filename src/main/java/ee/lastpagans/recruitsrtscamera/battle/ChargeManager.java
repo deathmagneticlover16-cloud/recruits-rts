@@ -252,11 +252,13 @@ public final class ChargeManager {
                 TroopStatService.capability(attacker, Capability.CHARGE_BONUS), cohesion, exhaustion, mounted);
         boolean flank = TacticalCombatManager.rearImpact(attacker, victim) || sideImpact(attacker, victim);
         double defenderCohesion = victimGroup == null ? 0.5D : BattleMechanicsManager.cohesion(victimGroup);
-        ChargeImpact.Defence defence = new ChargeImpact.Defence(brace(victim, attacker, defenderCohesion),
+        double ownBrace = brace(victim, attacker, defenderCohesion);
+        double support = flank || ownBrace <= 0.0D ? 0.0D : spearSupport(victim, attacker);
+        ChargeImpact.Defence defence = new ChargeImpact.Defence(ChargeImpact.supportedBrace(ownBrace, support),
                 defenderCohesion, flank);
         boolean rangedVictim = victim instanceof IRangedRecruit && victim.getVehicle() == null;
         double impactScale = mounted ? RTSServerConfig.CAVALRY_CHARGE_DAMAGE.get() : RTSServerConfig.FOOT_CHARGE_DAMAGE.get();
-        ChargeImpact.Result result = ChargeImpact.resolve(attack, defence, impactScale, weaponDamage);
+        ChargeImpact.Result result = ChargeImpact.resolve(attack, defence, support, impactScale, weaponDamage);
 
         // Regiment shock only from an ordered charge, through one bounded contact episode per
         // defending regiment: distinct strikers and the frontage they reach publish increments
@@ -323,6 +325,32 @@ public final class ChargeManager {
             facing = new Vec3(-Math.sin(yaw), 0.0D, Math.cos(yaw)).dot(toward.normalize());
         }
         return ChargeImpact.brace(stationary, facing, braceEquipment(victim) ? 1.0D : 0.0D, cohesion);
+    }
+
+    /**
+     * Supporting spears beside and behind a braced defender: same regiment, on foot, standing
+     * still and facing the same way, within reach. Three such men are a full hedge's support.
+     * This is pure geometry: a "Spear Hedge" anywhere else on the field gives nothing.
+     */
+    static double spearSupport(AbstractRecruitEntity victim, LivingEntity attacker) {
+        if (victim.getGroup() == null || !ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.carriesSpear(victim)) return 0.0D;
+        Vec3 toward = attacker.position().subtract(victim.position()).multiply(1.0D, 0.0D, 1.0D);
+        if (toward.lengthSqr() < 1.0E-6D) return 0.0D;
+        Vec3 front = toward.normalize();
+        int supporters = 0;
+        for (AbstractRecruitEntity other : RecruitSpatialIndex.nearbyGroup(victim, 2.6D)) {
+            if (other == victim || !other.isAlive() || other.getVehicle() != null) continue;
+            Vec3 offset = other.position().subtract(victim.position()).multiply(1.0D, 0.0D, 1.0D);
+            double ahead = offset.dot(front);
+            if (offset.lengthSqr() > 2.6D * 2.6D || ahead > 0.4D) continue;
+            if (!ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.carriesSpear(other)) continue;
+            double moving = other.getDeltaMovement().horizontalDistance();
+            if (moving > 0.08D) continue;
+            double yaw = Math.toRadians(other.getYRot());
+            if (new Vec3(-Math.sin(yaw), 0.0D, Math.cos(yaw)).dot(front) < 0.5D) continue;
+            if (++supporters >= 3) break;
+        }
+        return supporters / 3.0D;
     }
 
     private static boolean braceEquipment(AbstractRecruitEntity recruit) {

@@ -18,7 +18,12 @@ public enum FormationKind {
     VEE,
     BUBBLE,
     /** Mounted shock formation exposed as its own Commander command. */
-    CAVALRY_WEDGE;
+    CAVALRY_WEDGE,
+    /**
+     * Compact 2–4 rank block of spearmen. Appended after the wedge so no saved ordinal shifts.
+     * Bracing is not granted by the name: it comes from the real geometry it produces.
+     */
+    SPEAR_HEDGE;
 
     private static final FormationKind[] VALUES = values();
 
@@ -26,7 +31,24 @@ public enum FormationKind {
         // Cavalry wedge has its own eligibility-gated command. Keep the ordinary cycle
         // on the original general-purpose formations so infantry cannot become stuck on it.
         int generalPurposeCount = CAVALRY_WEDGE.ordinal();
-        return this == CAVALRY_WEDGE ? MARCH : VALUES[(ordinal() + 1) % generalPurposeCount];
+        return specialized() ? MARCH : VALUES[(ordinal() + 1) % generalPurposeCount];
+    }
+
+    /**
+     * Specialized formations have server-decided eligibility (see SpecializedFormations), their
+     * own Commander buttons, and keep their shape when moved by a frontage drag.
+     */
+    public boolean specialized() {
+        return this == CAVALRY_WEDGE || this == SPEAR_HEDGE;
+    }
+
+    /** Ordinary shape whose icon a specialized formation borrows. */
+    public FormationKind iconShape() {
+        return switch (this) {
+            case CAVALRY_WEDGE -> TRIANGLE;
+            case SPEAR_HEDGE -> LINE;
+            default -> this;
+        };
     }
 
     public String displayName() {

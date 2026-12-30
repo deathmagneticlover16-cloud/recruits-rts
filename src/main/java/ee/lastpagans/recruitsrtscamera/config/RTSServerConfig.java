@@ -8,6 +8,17 @@ import java.util.List;
 public final class RTSServerConfig {
     private static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
 
+    public static final ForgeConfigSpec.BooleanValue COMMUNICATION_ENABLED;
+    public static final ForgeConfigSpec.DoubleValue COMMUNICATION_MIN_SECONDS;
+    public static final ForgeConfigSpec.DoubleValue COMMUNICATION_BLOCKS_PER_SECOND;
+    public static final ForgeConfigSpec.DoubleValue COMMUNICATION_MAX_SECONDS;
+    public static final ForgeConfigSpec.DoubleValue REACTION_SCALE;
+    public static final ForgeConfigSpec.BooleanValue OFFICER_WITHDRAWAL_ENABLED;
+    public static final ForgeConfigSpec.DoubleValue OFFICER_WITHDRAWAL_MORALE_BAND;
+    public static final ForgeConfigSpec.IntValue OFFICER_WITHDRAWAL_CONFIRM_SECONDS;
+    public static final ForgeConfigSpec.DoubleValue OFFICER_WITHDRAWAL_MIN_LOSS_FRACTION;
+    public static final ForgeConfigSpec.DoubleValue SPEAR_HEDGE_MAJORITY;
+    public static final ForgeConfigSpec.BooleanValue DISCIPLINE_IRREGULARITY;
     public static final ForgeConfigSpec.BooleanValue WHITELIST_MODE;
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> WHITELIST;
     public static final ForgeConfigSpec.BooleanValue OPS_BYPASS_WHITELIST;
@@ -271,6 +282,40 @@ public final class RTSServerConfig {
         ENCUMBRANCE_FATIGUE_SCALE = BUILDER.comment("Additional fatigue gain per point of load ratio above the comfortable threshold.")
                 .defineInRange("fatigueScale", 1.35D, 0.0D, 4.0D);
         BUILDER.pop();
+        BUILDER.push("communication");
+        COMMUNICATION_ENABLED = BUILDER
+                .comment("Battlefield orders and officer reports take time to travel between the commander's body and the regiment.",
+                        "false restores immediate execution.")
+                .define("enabled", true);
+        COMMUNICATION_MIN_SECONDS = BUILDER.comment("Minimum transmission time of any order or report.")
+                .defineInRange("minTransmissionSeconds", 0.4D, 0.0D, 3.0D);
+        COMMUNICATION_BLOCKS_PER_SECOND = BUILDER.comment("Distance a message covers per second (from the commander's physical body, never the camera).")
+                .defineInRange("blocksPerSecond", 24.0D, 5.0D, 200.0D);
+        COMMUNICATION_MAX_SECONDS = BUILDER.comment("Upper bound of one transmission inside the legitimate command range.")
+                .defineInRange("maxTransmissionSeconds", 11.0D, 1.0D, 30.0D);
+        REACTION_SCALE = BUILDER.comment("Scale of the regiment's reaction time after it received an order (Discipline and officer presence set the base).")
+                .defineInRange("reactionScale", 1.0D, 0.0D, 3.0D);
+        BUILDER.pop();
+
+        BUILDER.push("officerWithdrawal");
+        OFFICER_WITHDRAWAL_ENABLED = BUILDER
+                .comment("An assigned, present officer may order one withdrawal per battle in a genuinely desperate, sustained crisis.")
+                .define("enabled", true);
+        OFFICER_WITHDRAWAL_MORALE_BAND = BUILDER.comment("Morale band above the rout line in which the decision can be considered.")
+                .defineInRange("moraleBandAboveRout", 12.0D, 2.0D, 15.0D);
+        OFFICER_WITHDRAWAL_CONFIRM_SECONDS = BUILDER.comment("Continuous seconds every condition must hold before the officer withdraws.")
+                .defineInRange("confirmSeconds", 8, 4, 30);
+        OFFICER_WITHDRAWAL_MIN_LOSS_FRACTION = BUILDER.comment("Verified battle losses (fraction of committed strength) required as evidence of severe danger.")
+                .defineInRange("minLossFraction", 0.20D, 0.05D, 0.80D);
+        BUILDER.pop();
+
+        BUILDER.push("specializedFormations");
+        SPEAR_HEDGE_MAJORITY = BUILDER.comment("Share of a regiment's combat infantry that must carry a spear or pike for Spear Hedge.")
+                .defineInRange("spearHedgeMajority", 0.70D, 0.50D, 1.00D);
+        DISCIPLINE_IRREGULARITY = BUILDER.comment("Low-Discipline regiments stand in visibly irregular ranks (stable per soldier).")
+                .define("disciplineIrregularity", true);
+        BUILDER.pop();
+
         SERVER = BUILDER.build();
     }
 

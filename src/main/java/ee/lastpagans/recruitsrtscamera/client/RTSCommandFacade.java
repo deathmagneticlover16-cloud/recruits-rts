@@ -1,6 +1,5 @@
 package ee.lastpagans.recruitsrtscamera.client;
 
-import com.talhanation.recruits.Main;
 import com.talhanation.recruits.client.ClientManager;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.BowmanEntity;
@@ -10,7 +9,6 @@ import com.talhanation.recruits.entities.NomadEntity;
 import com.talhanation.recruits.entities.RecruitEntity;
 import com.talhanation.recruits.entities.RecruitShieldmanEntity;
 import com.talhanation.recruits.entities.SiegeEngineerEntity;
-import com.talhanation.recruits.network.MessageAggro;
 import com.talhanation.recruits.world.RecruitsGroup;
 import ee.lastpagans.recruitsrtscamera.compat.SmallShipsCompat;
 import ee.lastpagans.recruitsrtscamera.formation.FormationKind;
@@ -355,6 +353,11 @@ public final class RTSCommandFacade {
         // Formations are shapes. Their effects come from the resulting geometry (frontage, depth,
         // spacing, facing) through cohesion, bracing and charge rules, never from the name.
         if (kind == null) return List.of();
+        if (kind == FormationKind.SPEAR_HEDGE) {
+            return List.of("Compact block of 2-4 ranks, spearmen in front",
+                    "Braces against charges only when halted, facing the enemy and in order",
+                    "Needs most of the regiment armed with spears or pikes");
+        }
         return List.of(kind.name().charAt(0) + kind.name().substring(1).toLowerCase().replace('_', ' '),
                 "Shape only: effects come from frontage, depth, spacing and facing");
     }
@@ -378,9 +381,10 @@ public final class RTSCommandFacade {
     public static void toggleAggression() {
         if (MC.player == null) return;
         int target = selectedAggroState() == 2 ? 1 : 2;
-        for (UUID groupId : RTSCameraController.commanderSelectedGroups()) {
-            Main.SIMPLE_CHANNEL.sendToServer(new MessageAggro(MC.player.getUUID(), target, groupId));
-        }
+        // Through RTS order transmission like every other battlefield instruction.
+        ee.lastpagans.recruitsrtscamera.network.RTSCameraNetwork.CHANNEL.sendToServer(
+                new ee.lastpagans.recruitsrtscamera.network.AggroStancePacket(
+                        new java.util.ArrayList<>(RTSCameraController.commanderSelectedGroups()), target));
     }
 
     public static boolean selectedRunning() {
@@ -437,6 +441,25 @@ public final class RTSCommandFacade {
 
     public static boolean selectedHasCavalryMajority() {
         return unitCards().stream().anyMatch(view -> view.selected() && view.cavalryMajority());
+    }
+
+    /**
+     * The specialized formation the server reports the selection eligible for (wedge first),
+     * or null. Eligibility is the server's bitmask in the battle snapshot, never a local guess.
+     */
+    public static FormationKind selectedSpecializedFormation() {
+        int mask = 0;
+        boolean any = false;
+        for (UnitCardView view : unitCards()) {
+            if (!view.selected()) continue;
+            ee.lastpagans.recruitsrtscamera.battle.GroupBattleSnapshot snapshot = ClientBattleState.get(view.groupId());
+            if (snapshot != null) mask |= snapshot.formationEligibility();
+            any = true;
+        }
+        if (!any) return null;
+        if ((mask & ee.lastpagans.recruitsrtscamera.formation.SpecializedFormationRules.WEDGE) != 0) return FormationKind.CAVALRY_WEDGE;
+        if ((mask & ee.lastpagans.recruitsrtscamera.formation.SpecializedFormationRules.SPEAR_HEDGE) != 0) return FormationKind.SPEAR_HEDGE;
+        return null;
     }
 
     public static boolean selectedHasMountableCavalry() {

@@ -1,7 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.network;
 
 import ee.lastpagans.recruitsrtscamera.combat.RTSGroupAttackManager;
-import ee.lastpagans.recruitsrtscamera.compat.OrderRelayCompat;
 import ee.lastpagans.recruitsrtscamera.server.ServerPacketGuard;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.BowmanEntity;
@@ -61,26 +60,23 @@ public record ArmyPresetPacket(List<UUID> groupIds, ArmyPreset preset) {
 
     public static void handle(ArmyPresetPacket packet, Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
-        context.enqueueWork(() -> OrderRelayCompat.executeOrRelay(
-                context, packet.groupIds(), "order_forward",
-                () -> execute(packet, context.getSender())
-        ));
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), packet));
         context.setPacketHandled(true);
     }
 
-    private static void execute(ArmyPresetPacket packet, ServerPlayer sender) {
-        if (!ServerPacketGuard.allow(sender) || packet.groupIds.isEmpty()) {
-            return;
-        }
-        RouteManager.cancel(sender, packet.groupIds);
-        RTSGroupAttackManager.cancelOwned(sender, packet.groupIds);
-        Map<UUID, List<AbstractRecruitEntity>> groups = ServerGroupResolver.resolve(sender, packet.groupIds);
-        if (groups.isEmpty()) {
-            sender.displayClientMessage(Component.literal("No loaded owned recruits were found."), true);
-            return;
-        }
+    /** One regiment's share of an army preset, fixed when the preset was issued. */
+    record Planned(double x, double y, double z, float facing) { }
 
-        Map<UUID, Vec3> centers = new LinkedHashMap<>();
+    /**
+     * Plan the whole preset once from the army as it stands when the order is issued. Each
+     * regiment later receives only its own destination, so a nearby regiment never waits for
+     * the most distant one and no regiment is re-planned as if it were alone.
+     */
+    static Map<UUID, Planned> plan(ArmyPresetPacket packet, ServerPlayer sender) {
+        Map<UUID, List<AbstractRecruitEntity>> groups = ServerGroupResolver.resolve(sender, packet.groupIds);
+        if (groups.isEmpty()) return Map.of();
         double armyX = 0.0D;
         double armyY = 0.0D;
         double armyZ = 0.0D;
@@ -88,31 +84,20 @@ public record ArmyPresetPacket(List<UUID> groupIds, ArmyPreset preset) {
         double facingCos = 0.0D;
         int facingCount = 0;
         List<ArmyDeploymentMath.GroupSpec> specs = new ArrayList<>();
-
         for (Map.Entry<UUID, List<AbstractRecruitEntity>> entry : groups.entrySet()) {
             UUID groupId = entry.getKey();
             List<AbstractRecruitEntity> recruits = entry.getValue();
             Vec3 center = groupCenter(recruits);
-            centers.put(groupId, center);
             armyX += center.x;
             armyY += center.y;
             armyZ += center.z;
-
             float yaw = FormationService.currentFacing(sender.serverLevel(), groupId, recruits, sender.getYRot());
             double radians = Math.toRadians(yaw);
             facingSin += Math.sin(radians);
             facingCos += Math.cos(radians);
             facingCount++;
-
-            specs.add(new ArmyDeploymentMath.GroupSpec(
-                    groupId.toString(),
-                    roleOf(recruits),
-                    recruits.size(),
-                    center.x,
-                    center.z
-            ));
+            specs.add(new ArmyDeploymentMath.GroupSpec(groupId.toString(), roleOf(recruits), recruits.size(), center.x, center.z));
         }
-
         double inv = 1.0D / groups.size();
         armyX *= inv;
         armyY *= inv;
@@ -120,82 +105,48 @@ public record ArmyPresetPacket(List<UUID> groupIds, ArmyPreset preset) {
         float armyFacing = facingCount == 0 || Math.abs(facingSin) + Math.abs(facingCos) < 1.0E-7D
                 ? sender.getYRot()
                 : (float) Math.toDegrees(Math.atan2(facingSin, facingCos));
-
-        Map<String, ArmyDeploymentMath.Target> targets = ArmyDeploymentMath.plan(
-                packet.preset,
-                specs,
-                armyX,
-                armyZ,
-                armyFacing
-        );
-        if (targets.size() != groups.size()) {
-            sender.displayClientMessage(Component.literal("Could not plan that army preset."), true);
-            return;
-        }
-
-        int formed = 0;
-        int ordered = 0;
-        int artilleryGuns = 0;
-        int ships = 0;
-        for (Map.Entry<UUID, List<AbstractRecruitEntity>> entry : groups.entrySet()) {
-            UUID groupId = entry.getKey();
-            List<AbstractRecruitEntity> recruits = entry.getValue();
+        Map<String, ArmyDeploymentMath.Target> targets = ArmyDeploymentMath.plan(packet.preset, specs, armyX, armyZ, armyFacing);
+        if (targets.size() != groups.size()) return Map.of();
+        Map<UUID, Planned> result = new LinkedHashMap<>();
+        for (UUID groupId : groups.keySet()) {
             ArmyDeploymentMath.Target target = targets.get(groupId.toString());
-            if (target == null) {
-                continue;
-            }
-            BlockPos surface = FormationUtils.getPositionOrSurface(
-                    sender.serverLevel(),
-                    BlockPos.containing(target.x(), armyY, target.z())
-            );
-            Vec3 destination = new Vec3(target.x(), surface.getY(), target.z());
-            RecruitCommanderUtil.setRecruitsClearTargets(recruits);
-            float oldFacing = FormationService.currentFacing(
-                    sender.serverLevel(), groupId, recruits, sender.getYRot()
-            );
-            double batteryWidth = SiegeWeaponsCompat.currentBatteryWidth(recruits, oldFacing);
-            SiegeWeaponsCompat.BatteryOrder battery = SiegeWeaponsCompat.commandBatteryLine(
-                    sender, recruits, destination, armyFacing, batteryWidth > 0.0D ? batteryWidth : null
-            );
-            double fleetWidth = SmallShipsCompat.currentFleetWidth(recruits, oldFacing);
-            SmallShipsCompat.FleetOrder fleet = SmallShipsCompat.commandFleetFormation(
-                    sender, recruits, destination, armyFacing,
-                    FormationService.activeKind(sender.serverLevel(), groupId), null
-            );
-            List<AbstractRecruitEntity> formationRecruits = SiegeWeaponsCompat.withoutAttachedArtillery(recruits);
-            formationRecruits = SmallShipsCompat.withoutAttachedShips(formationRecruits);
-
-            boolean groupFormed = false;
-            if (!formationRecruits.isEmpty()) {
-                if (FormationService.deployPreset(sender, groupId, formationRecruits, destination, armyFacing)) {
-                    groupFormed = true;
-                } else {
-                    RecruitCommanderUtil.setRecruitsMove(formationRecruits, surface);
-                }
-                RTSMovementBoostManager.registerFormationMove(sender, groupId, formationRecruits);
-            }
-            if (battery.movedAny()) {
-                artilleryGuns += battery.guns();
-                FormationService.rememberFacing(sender.serverLevel(), groupId, armyFacing);
-                groupFormed = true;
-            }
-            if (fleet.movedAny()) {
-                ships += fleet.ships();
-                FormationService.rememberFacing(sender.serverLevel(), groupId, armyFacing);
-                groupFormed = true;
-            }
-            if (groupFormed) {
-                formed++;
-            }
-            ordered += recruits.size();
+            if (target != null) result.put(groupId, new Planned(target.x(), armyY, target.z(), armyFacing));
         }
+        return result;
+    }
 
-        sender.displayClientMessage(Component.literal(
-                "Army preset: " + packet.preset.displayName() + " · " + formed + "/" + groups.size()
-                        + " formations · " + ordered + " recruits"
-                        + (artilleryGuns > 0 ? " · " + artilleryGuns + " gun(s) in battery lines" : "")
-                        + (ships > 0 ? " · " + ships + " ship(s) in fleet lines" : "")
-        ), true);
+    /** Deliver one regiment's planned preset position (revalidated by the dispatcher). */
+    static void deliver(ServerPlayer sender, UUID groupId, Planned planned) {
+        List<UUID> ids = List.of(groupId);
+        RouteManager.cancel(sender, ids);
+        RTSGroupAttackManager.cancelOwned(sender, ids);
+        Map<UUID, List<AbstractRecruitEntity>> groups = ServerGroupResolver.resolve(sender, ids);
+        List<AbstractRecruitEntity> recruits = groups.get(groupId);
+        if (recruits == null || recruits.isEmpty()) return;
+        if (!ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.request(sender, ids,
+                ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.MOVE)) return;
+        float armyFacing = planned.facing();
+        BlockPos surface = FormationUtils.getPositionOrSurface(sender.serverLevel(),
+                BlockPos.containing(planned.x(), planned.y(), planned.z()));
+        Vec3 destination = new Vec3(planned.x(), surface.getY(), planned.z());
+        RecruitCommanderUtil.setRecruitsClearTargets(recruits);
+        float oldFacing = FormationService.currentFacing(sender.serverLevel(), groupId, recruits, sender.getYRot());
+        double batteryWidth = SiegeWeaponsCompat.currentBatteryWidth(recruits, oldFacing);
+        SiegeWeaponsCompat.BatteryOrder battery = SiegeWeaponsCompat.commandBatteryLine(
+                sender, recruits, destination, armyFacing, batteryWidth > 0.0D ? batteryWidth : null);
+        SmallShipsCompat.FleetOrder fleet = SmallShipsCompat.commandFleetFormation(
+                sender, recruits, destination, armyFacing, FormationService.activeKind(sender.serverLevel(), groupId), null);
+        List<AbstractRecruitEntity> formationRecruits = SiegeWeaponsCompat.withoutAttachedArtillery(recruits);
+        formationRecruits = SmallShipsCompat.withoutAttachedShips(formationRecruits);
+        if (!formationRecruits.isEmpty()) {
+            if (!FormationService.deployPreset(sender, groupId, formationRecruits, destination, armyFacing)) {
+                RecruitCommanderUtil.setRecruitsMove(formationRecruits, surface);
+            }
+            RTSMovementBoostManager.registerFormationMove(sender, groupId, formationRecruits);
+        }
+        if (battery.movedAny() || fleet.movedAny()) {
+            FormationService.rememberFacing(sender.serverLevel(), groupId, armyFacing);
+        }
     }
 
     private static ArmyDeploymentMath.Role roleOf(List<AbstractRecruitEntity> recruits) {

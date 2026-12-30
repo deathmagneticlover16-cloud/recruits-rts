@@ -49,8 +49,37 @@ public record GroupBattleSnapshot(
         int chargePhase,
         int reasons,
         java.util.List<ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier> modifiers,
-        OfficerView officer
+        OfficerView officer,
+        /** Server-decided specialized formation bits ({@code SpecializedFormationRules}). */
+        int formationEligibility
 ) {
+    /** Snapshot without specialized formation eligibility (rout snapshots, tests). */
+    public GroupBattleSnapshot(
+            int currentCount,
+            int combatBaseline,
+            boolean routedThisBattle,
+            float morale,
+            int moraleState,
+            float cohesion,
+            float exhaustion,
+            float ammunitionPerShooter,
+            float missileShare,
+            Map<Capability, CapabilityValue> capabilities,
+            float carriedWeight,
+            float carryCapacity,
+            float pooledLoadRatio,
+            Encumbrance encumbrance,
+            float foodPerMan,
+            float experience,
+            int order,
+            int chargePhase,
+            int reasons,
+            java.util.List<ee.lastpagans.recruitsrtscamera.regiment.modifier.ActiveModifier> modifiers,
+            OfficerView officer
+    ) {
+        this(currentCount, combatBaseline, routedThisBattle, morale, moraleState, cohesion, exhaustion, ammunitionPerShooter, missileShare, capabilities, carriedWeight, carryCapacity, pooledLoadRatio, encumbrance, foodPerMan, experience, order, chargePhase, reasons, modifiers, officer, 0);
+    }
+
     public static final int REASON_WAVERING = 1;
     public static final int REASON_DISORGANIZED = 1 << 1;
     public static final int REASON_EXHAUSTED = 1 << 2;

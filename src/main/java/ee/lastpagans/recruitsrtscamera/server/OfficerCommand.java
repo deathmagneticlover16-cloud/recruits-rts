@@ -36,7 +36,23 @@ public final class OfficerCommand {
                 .then(Commands.literal("assign").executes(context -> assign(context.getSource(), true)))
                 .then(Commands.literal("clear").executes(context -> assign(context.getSource(), false)))
                 .then(Commands.literal("status").requires(source -> source.hasPermission(2))
-                        .executes(context -> status(context.getSource()))));
+                        .executes(context -> status(context.getSource())))
+                .then(Commands.literal("withdrawal").requires(source -> source.hasPermission(2))
+                        .executes(context -> withdrawal(context.getSource()))));
+    }
+
+    /** Operators: why the looked-at regiment's officer would or would not withdraw now. */
+    private static int withdrawal(CommandSourceStack source) {
+        if (!(source.getEntity() instanceof ServerPlayer player)) return 0;
+        Entity target = lookedAt(player);
+        if (!(target instanceof com.talhanation.recruits.entities.AbstractRecruitEntity recruit) || recruit.getGroup() == null) {
+            source.sendFailure(Component.literal("Look at a recruit serving in a regiment."));
+            return 0;
+        }
+        String line = ee.lastpagans.recruitsrtscamera.battle.BattleMechanicsManager.withdrawalDiagnostics(recruit.getGroup());
+        var origin = ee.lastpagans.recruitsrtscamera.battle.RoutedGroupManager.origin(recruit.getGroup());
+        source.sendSuccess(() -> Component.literal(line + (origin == null ? "" : " · escaping: " + origin.name())), false);
+        return 1;
     }
 
     private static int assign(CommandSourceStack source, boolean assign) {

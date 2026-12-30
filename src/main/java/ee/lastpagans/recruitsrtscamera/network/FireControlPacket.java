@@ -5,7 +5,6 @@ import com.talhanation.recruits.entities.IStrategicFire;
 import com.talhanation.recruits.entities.SiegeEngineerEntity;
 import ee.lastpagans.recruitsrtscamera.combat.RangedWeaponEligibility;
 import ee.lastpagans.recruitsrtscamera.combat.TacticalCombatManager;
-import ee.lastpagans.recruitsrtscamera.compat.OrderRelayCompat;
 import ee.lastpagans.recruitsrtscamera.compat.SiegeWeaponsCompat;
 import ee.lastpagans.recruitsrtscamera.server.ServerPacketGuard;
 import net.minecraft.network.FriendlyByteBuf;
@@ -52,20 +51,14 @@ public record FireControlPacket(List<UUID> groupIds, Mode mode) {
 
     public static void handle(FireControlPacket packet, Supplier<NetworkEvent.Context> supplier) {
         NetworkEvent.Context context = supplier.get();
-        String relayCommand = switch (packet.mode) {
-            case HOLD_FIRE -> "order_cease_fire";
-            case FIRE_AT_WILL -> "order_fire_at_will";
-            case CEASE_FIRE -> "order_cease_fire";
-        };
-        context.enqueueWork(() -> OrderRelayCompat.executeOrRelay(
-                context, packet.groupIds(), relayCommand,
-                () -> execute(packet, context.getSender())
-        ));
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), packet));
         context.setPacketHandled(true);
     }
 
-    private static void execute(FireControlPacket packet, ServerPlayer sender) {
-        if (!ServerPacketGuard.allow(sender) || packet.groupIds.isEmpty()) {
+    static void execute(FireControlPacket packet, ServerPlayer sender) {
+        if (packet.groupIds.isEmpty()) {
             return;
         }
         Map<UUID, List<AbstractRecruitEntity>> groups = ServerGroupResolver.resolve(sender, packet.groupIds);

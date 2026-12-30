@@ -5,7 +5,6 @@ import com.talhanation.recruits.world.RecruitsGroup;
 import com.talhanation.recruits.world.RecruitsGroupsSaveData;
 import ee.lastpagans.recruitsrtscamera.combat.RTSGroupAttackManager;
 import ee.lastpagans.recruitsrtscamera.combat.TacticalCombatManager;
-import ee.lastpagans.recruitsrtscamera.compat.OrderRelayCompat;
 import ee.lastpagans.recruitsrtscamera.movement.RTSMovementBoostManager;
 import ee.lastpagans.recruitsrtscamera.server.ServerPacketGuard;
 import net.minecraft.network.FriendlyByteBuf;
@@ -53,15 +52,14 @@ public record AttackGroupsPacket(List<UUID> groupIds, int targetEntityId, boolea
 
     public static void handle(AttackGroupsPacket packet, Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
-        context.enqueueWork(() -> OrderRelayCompat.executeOrRelay(
-                context, packet.groupIds(), "order_attack",
-                () -> execute(packet, context.getSender())
-        ));
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), packet));
         context.setPacketHandled(true);
     }
 
-    private static void execute(AttackGroupsPacket packet, ServerPlayer sender) {
-        if (!ServerPacketGuard.allow(sender) || packet.groupIds.isEmpty()) {
+    static void execute(AttackGroupsPacket packet, ServerPlayer sender) {
+        if (packet.groupIds.isEmpty()) {
             return;
         }
         Entity entity = sender.serverLevel().getEntity(packet.targetEntityId);

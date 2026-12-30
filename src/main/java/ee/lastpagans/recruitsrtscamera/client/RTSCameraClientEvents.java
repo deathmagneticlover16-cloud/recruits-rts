@@ -3,7 +3,6 @@ package ee.lastpagans.recruitsrtscamera.client;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
-import ee.lastpagans.recruitsrtscamera.advisor.AdvisorClient;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraftforge.api.distmarker.Dist;
@@ -61,7 +60,9 @@ public final class RTSCameraClientEvents {
             ClientEnemyVisibilityState.tick();
             CavalryRumbleClient.tick();
             CavalryCameraShakeClient.tick();
-            AdvisorClient.tick();
+            OfficerReportOverlay.tick();
+            CommandFeedOverlay.tick();
+            ClientPendingOrders.tick();
             InputGate.suppressDisallowedKeyMappings();
         }
     }
@@ -114,7 +115,9 @@ public final class RTSCameraClientEvents {
         ClientTactics.reset();
         ClientEnemyVisibilityState.clear();
         ClientMoraleItemState.clear();
-        AdvisorClient.reset();
+        OfficerReportOverlay.reset();
+        CommandFeedOverlay.reset();
+        ClientPendingOrders.reset();
         CavalryRumbleClient.reset();
         CavalryCameraShakeClient.reset();
         CinematicFieldCamera.reset();
@@ -183,7 +186,8 @@ public final class RTSCameraClientEvents {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onRenderHud(RenderGuiEvent.Post event) {
         RTSCameraController.renderHud(event.getGuiGraphics());
-        AdvisorClient.render(event.getGuiGraphics());
+        CommandFeedOverlay.render(event.getGuiGraphics());
+        OfficerReportOverlay.render(event.getGuiGraphics());
     }
 
     /** Keep vanilla chat messages completely out of Commander's reserved lower HUD region. */
@@ -213,7 +217,7 @@ public final class RTSCameraClientEvents {
     public static void onScreenRenderPost(ScreenEvent.Render.Post event) {
         if (RTSCameraController.isActive() && event.getScreen() instanceof ChatScreen) {
             CommanderOverlay.renderOverChat(event.getGuiGraphics());
-            AdvisorClient.render(event.getGuiGraphics());
+            OfficerReportOverlay.render(event.getGuiGraphics());
         }
     }
 }

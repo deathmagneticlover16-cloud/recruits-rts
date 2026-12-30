@@ -51,7 +51,6 @@ public final class CommanderGuiTextures {
     public static final ResourceLocation BANNER_ICONS_SILVER = commander("banners/unit_icons_silver.png");
     public static final ResourceLocation BANNER_ICONS_GRAY = commander("banners/unit_icons_gray.png");
     public static final ResourceLocation BANNER_ICONS_GOLD = commander("banners/unit_icons_gold.png");
-    public static final ResourceLocation ADVISOR_LATIN = commander("advisor/latin.png");
 
     // Temporary Commander action icons. These are deliberately individual PNGs so the
     // server art pass can replace them one-by-one without touching layout code.

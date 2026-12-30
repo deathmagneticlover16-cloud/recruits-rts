@@ -1,7 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.network;
 
 import ee.lastpagans.recruitsrtscamera.combat.RTSGroupAttackManager;
-import ee.lastpagans.recruitsrtscamera.compat.OrderRelayCompat;
 import ee.lastpagans.recruitsrtscamera.server.ServerPacketGuard;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import ee.lastpagans.recruitsrtscamera.formation.CustomFormationExecutor;
@@ -71,15 +70,14 @@ public record CustomFormationPacket(List<UUID> groupIds, List<Vec3> stroke, int 
 
     public static void handle(CustomFormationPacket packet, Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
-        context.enqueueWork(() -> OrderRelayCompat.executeOrRelay(
-                context, packet.groupIds(), "formation_none",
-                () -> execute(packet, context.getSender())
-        ));
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), packet));
         context.setPacketHandled(true);
     }
 
-    private static void execute(CustomFormationPacket packet, ServerPlayer sender) {
-        if (!ServerPacketGuard.allow(sender, ServerPacketGuard.Lane.CUSTOM) || packet.groupIds.isEmpty() || packet.stroke.size() < 2) {
+    static void execute(CustomFormationPacket packet, ServerPlayer sender) {
+        if (packet.groupIds.isEmpty() || packet.stroke.size() < 2) {
             return;
         }
         if (RTSGroupAttackManager.rejectMoveDuringCombatGrace(sender, packet.groupIds)) return;

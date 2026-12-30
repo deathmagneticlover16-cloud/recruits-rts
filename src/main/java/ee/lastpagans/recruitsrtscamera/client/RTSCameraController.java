@@ -107,6 +107,10 @@ public final class RTSCameraController {
     private static final Set<UUID> LOCAL_LOOSE_SPACING_GROUPS = new LinkedHashSet<>();
     private static final Set<UUID> LOCAL_FIRE_AT_WILL_GROUPS = new LinkedHashSet<>();
     private static final Map<UUID, CurrentOrderPreview> CURRENT_ORDER_PREVIEWS = new HashMap<>();
+    /** Pending orders are previewed from the server's transmission state, never optimistically. */
+    private static final boolean ORDER_TRANSMISSION_PREVIEWS = true;
+    private static final int PENDING_TRANSIT_COLOR = 0xD0D2B85B;
+    private static final int PENDING_RECEIVED_COLOR = 0xE0E8D488;
     private static FormationKind formationTool = FormationKind.MARCH;
     private static ArmyPreset armyPresetTool = ArmyPreset.BALANCED;
 
@@ -1890,7 +1894,7 @@ public final class RTSCameraController {
             // replace its geometry. Mirror that persistent state client-side so closing
             // and reopening Commander cannot make the wedge button lose its highlight.
             LOCAL_FORMATIONS.compute(groupId, (id, current) ->
-                    current == FormationKind.CAVALRY_WEDGE ? FormationKind.CAVALRY_WEDGE : FormationKind.LINE);
+                    current != null && current.specialized() ? current : FormationKind.LINE);
             LOCAL_CUSTOM_GROUPS.remove(groupId);
         }
         setStatus("Run frontage order sent: " + String.format(java.util.Locale.ROOT, "%.1f", width)
@@ -2595,7 +2599,7 @@ public final class RTSCameraController {
         int textX = panelX + 9;
         int textWidth = panelWidth - 16;
         int y = panelY + 7;
-        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.29.1-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
+        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.30.0-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
         y += lineHeight;
         drawHudLine(graphics,
                 (commandCursor ? "COMMAND" : "CAMERA LOOK") + " · " + SELECTED_GROUPS.size()
@@ -2716,7 +2720,67 @@ public final class RTSCameraController {
         ) >= FRONTAGE_DRAG_THRESHOLD;
     }
 
+    /** Mark the retained world scene stale (pending order state changed). */
+    static void markTacticalSceneDirty() {
+        tacticalSceneDirty = true;
+    }
+
+    /**
+     * Undelivered orders: dashed while in transit, a thin solid line once received while the
+     * regiment prepares. Geometry is the server's planned target for that regiment only.
+     */
+    private static void appendPendingOrders(TacticalRenderScene.Builder scene, Set<UUID> visible, float partialTick) {
+        if (!ClientPendingOrders.hasAny()) return;
+        Map<UUID, List<AbstractRecruitEntity>> loaded = loadedGroups(visible);
+        for (UUID groupId : visible) {
+            ee.lastpagans.recruitsrtscamera.network.PendingOrdersSyncPacket.Entry entry = ClientPendingOrders.previewFor(groupId);
+            if (entry == null) continue;
+            List<AbstractRecruitEntity> recruits = loaded.get(groupId);
+            Vec3 center = recruits == null || recruits.isEmpty() ? null : interpolatedCenter(recruits, partialTick);
+            boolean received = entry.phase() == ee.lastpagans.recruitsrtscamera.network.PendingOrdersSyncPacket.PREPARING;
+            int color = received ? PENDING_RECEIVED_COLOR : PENDING_TRANSIT_COLOR;
+            Vec3 a = entry.a().add(0.0D, 0.08D, 0.0D);
+            Vec3 b = entry.b().add(0.0D, 0.08D, 0.0D);
+            if (entry.previewKind() == GroupIntentPreview.LINE) {
+                if (received) scene.route(List.of(a, b), color, 0.22F, false);
+                else appendDashed(scene, a, b, color);
+                if (center != null) {
+                    Vec3 mid = a.add(b).scale(0.5D);
+                    if (received) scene.route(List.of(center, mid), color, 0.18F, false);
+                    else appendDashed(scene, center, mid, color);
+                }
+            } else if (center != null) {
+                if (received) scene.route(List.of(center, a), color, 0.22F, false);
+                else appendDashed(scene, center, a, color);
+            }
+        }
+    }
+
+    private static void appendDashed(TacticalRenderScene.Builder scene, Vec3 from, Vec3 to, int color) {
+        double length = from.distanceTo(to);
+        if (!(length > 0.2D)) return;
+        double dash = 1.1D, gap = 0.8D;
+        int segments = 0;
+        for (double t = 0.0D; t < length && segments < 160; t += dash + gap, segments++) {
+            double end = Math.min(length, t + dash);
+            scene.route(List.of(from.lerp(to, t / length), from.lerp(to, end / length)), color, 0.22F, false);
+        }
+    }
+
+    /** Wire constants of {@code GroupIntent.Preview}, mirrored so the client needs no server class. */
+    private static final class GroupIntentPreview {
+        static final int LINE = 2;
+    }
+
     private static void appendCurrentOrders(TacticalRenderScene.Builder scene, float partialTick) {
+        {
+            Set<UUID> pendingVisible = new LinkedHashSet<>(SELECTED_GROUPS);
+            if (hoveredFriendlyGroupId != null) pendingVisible.add(hoveredFriendlyGroupId);
+            if (capturedShowOrdersDown || RTSCameraKeyMappings.SHOW_PLANNED_ORDERS.isDown()) {
+                pendingVisible.addAll(ClientPendingOrders.groups());
+            }
+            appendPendingOrders(scene, pendingVisible, partialTick);
+        }
         if (CURRENT_ORDER_PREVIEWS.isEmpty()) return;
         Set<UUID> visible = new LinkedHashSet<>(SELECTED_GROUPS);
         if (hoveredFriendlyGroupId != null) visible.add(hoveredFriendlyGroupId);
@@ -2925,12 +2989,13 @@ public final class RTSCameraController {
                     if (recruit.getVehicle() != null) mounted = true;
                 }
             }
-            boolean wedge = LOCAL_FORMATIONS.get(groupId) == FormationKind.CAVALRY_WEDGE;
+            FormationKind localKind = LOCAL_FORMATIONS.get(groupId);
+            boolean wedge = localKind != null && localKind.specialized();
             double spacing = LOCAL_LOOSE_SPACING_GROUPS.contains(groupId) ? 2.20D : wedge ? 1.0D : segment.spacing();
             if (infantry > 0) {
                 int ranks = wedge ? 0 : FormationSlotMath.bestRanksForWidth(
                         infantry, segment.allocatedWidth(), spacing, mounted);
-                FormationKind kind = wedge ? FormationKind.CAVALRY_WEDGE : FormationKind.LINE;
+                FormationKind kind = wedge ? localKind : FormationKind.LINE;
                 List<FormationSlotMath.Offset> offsets = FormationSlotMath.create(
                         kind, infantry, spacing, ranks, segment.allocatedWidth(), mounted);
                 int stride = slotStride(offsets.size(), groupBudget);
@@ -3003,6 +3068,10 @@ public final class RTSCameraController {
 
     /** Full frontage ghost: mirrors FrontageMath rank/spacing selection before release. */
     private static void rememberMoveOrderPreview(Vec3 armyTarget) {
+        // Orders now travel to the regiment: the active route stays until the server reports
+        // the new one (applyFormationRouteSync); the pending order is drawn from server data
+        // as a dashed provisional line (appendPendingOrders). No optimistic active preview.
+        if (ORDER_TRANSMISSION_PREVIEWS) return;
         Map<UUID, List<AbstractRecruitEntity>> groups = selectedLoadedGroups();
         if (armyTarget == null || groups.isEmpty()) {
             return;
@@ -3023,6 +3092,10 @@ public final class RTSCameraController {
     }
 
     private static void rememberRouteOrderPreview(List<BlockPos> route) {
+        // Orders now travel to the regiment: the active route stays until the server reports
+        // the new one (applyFormationRouteSync); the pending order is drawn from server data
+        // as a dashed provisional line (appendPendingOrders). No optimistic active preview.
+        if (ORDER_TRANSMISSION_PREVIEWS) return;
         Map<UUID, List<AbstractRecruitEntity>> groups = selectedLoadedGroups();
         if (route == null || route.isEmpty() || groups.isEmpty()) {
             return;
@@ -3045,6 +3118,10 @@ public final class RTSCameraController {
     }
 
     private static void rememberTranslationOrderPreview(Vec3 delta, double degrees) {
+        // Orders now travel to the regiment: the active route stays until the server reports
+        // the new one (applyFormationRouteSync); the pending order is drawn from server data
+        // as a dashed provisional line (appendPendingOrders). No optimistic active preview.
+        if (ORDER_TRANSMISSION_PREVIEWS) return;
         if (delta == null) return;
         Map<UUID, List<AbstractRecruitEntity>> groups = selectedLoadedGroups();
         Map<UUID, Vec3> centers = clientGroupCenters(groups);
@@ -3101,6 +3178,10 @@ public final class RTSCameraController {
     }
 
     private static void rememberFrontageOrderPreview(Vec3 start, Vec3 end) {
+        // Orders now travel to the regiment: the active route stays until the server reports
+        // the new one (applyFormationRouteSync); the pending order is drawn from server data
+        // as a dashed provisional line (appendPendingOrders). No optimistic active preview.
+        if (ORDER_TRANSMISSION_PREVIEWS) return;
         if (start == null || end == null) return;
         Vec3 midpoint = start.add(end).scale(0.5D);
         rememberMoveOrderPreview(midpoint);

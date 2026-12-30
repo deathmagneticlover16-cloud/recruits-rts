@@ -99,15 +99,15 @@ public final class FormationService {
         FormationKind preferred = preferred(level, groupId);
         RTSFormationSavedData.GroupState previous = state(level, groupId);
         FormationKind active = previous != null ? previous.active() : activeKind(level, groupId);
-        if (active == FormationKind.CAVALRY_WEDGE) {
-            // A frontage stroke supplies a new centre and facing for a wedge. Its length must
+        if (active != null && active.specialized()) {
+            // A frontage stroke supplies a new centre and facing for a specialized formation. Its length must
             // never turn the wedge into a line or rewrite the wedge's ranks/spacing.
             double preservedSpacing = previous == null ? 1.0D : previous.spacing();
             int preservedRanks = previous == null ? 0 : previous.ranks();
             RTSFormationSavedData.get(level).put(groupId, new RTSFormationSavedData.GroupState(
                     FormationMode.PRESET,
-                    FormationKind.CAVALRY_WEDGE,
-                    FormationKind.CAVALRY_WEDGE,
+                    active,
+                    active,
                     preservedSpacing,
                     preservedRanks,
                     facingYaw,
@@ -115,7 +115,7 @@ public final class FormationService {
                     1
             ));
             FormationPlan plan = FormationPlanner.movePreserved(
-                    groupId, destination, FormationKind.CAVALRY_WEDGE,
+                    groupId, destination, active,
                     facingYaw, preservedSpacing, preservedRanks
             );
             return FormationRuntime.executePlan(sender, recruits, plan);

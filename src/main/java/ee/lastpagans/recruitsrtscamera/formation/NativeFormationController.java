@@ -102,7 +102,9 @@ public final class NativeFormationController {
         // based matching could send a horse to the opposite end of the line after a
         // reverse order even though the same nearby physical slot was available.
         List<FormationSlotMath.Point> slotPoints = worldSlotPoints(start, heading, offsets);
-        int[] assignment = FormationSlotMath.assign(unitPoints, slotPoints);
+        int[] assignment = intent.kind() == FormationKind.SPEAR_HEDGE
+                ? spearsForward(units, unitPoints, slotPoints, offsets)
+                : FormationSlotMath.assign(unitPoints, slotPoints);
         Map<UUID, FormationSlotMath.Offset> assigned = new LinkedHashMap<>();
         for (int i = 0; i < units.size() && i < assignment.length; i++) {
             assigned.put(units.get(i).getUUID(), offsets.get(assignment[i]));
@@ -121,6 +123,41 @@ public final class NativeFormationController {
                     worldSlot(start, heading, offset), Vec3.ZERO);
         }
         return true;
+    }
+
+    /**
+     * Spear Hedge: spearmen take the front-most slots, the rest fill behind, each subset
+     * matched by the ordinary minimum-distance assignment so nobody crosses the block.
+     */
+    private static int[] spearsForward(List<AbstractRecruitEntity> units, List<FormationSlotMath.Point> unitPoints,
+                                       List<FormationSlotMath.Point> slotPoints, List<FormationSlotMath.Offset> offsets) {
+        int n = Math.min(units.size(), offsets.size());
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < n; i++) order.add(i);
+        order.sort(Comparator.comparingDouble((Integer i) -> offsets.get(i).back()).thenComparingInt(i -> i));
+        List<Integer> spears = new ArrayList<>();
+        List<Integer> others = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            if (SpecializedFormations.carriesSpear(units.get(i))) spears.add(i);
+            else others.add(i);
+        }
+        int[] result = new int[n];
+        List<Integer> frontSlots = order.subList(0, spears.size());
+        List<Integer> rearSlots = order.subList(spears.size(), n);
+        matchSubset(spears, frontSlots, unitPoints, slotPoints, result);
+        matchSubset(others, rearSlots, unitPoints, slotPoints, result);
+        return result;
+    }
+
+    private static void matchSubset(List<Integer> unitIds, List<Integer> slotIds, List<FormationSlotMath.Point> unitPoints,
+                                    List<FormationSlotMath.Point> slotPoints, int[] result) {
+        if (unitIds.isEmpty()) return;
+        List<FormationSlotMath.Point> u = new ArrayList<>(unitIds.size());
+        List<FormationSlotMath.Point> s = new ArrayList<>(slotIds.size());
+        for (int id : unitIds) u.add(unitPoints.get(id));
+        for (int id : slotIds) s.add(slotPoints.get(id));
+        int[] local = FormationSlotMath.assign(u, s);
+        for (int i = 0; i < unitIds.size() && i < local.length; i++) result[unitIds.get(i)] = slotIds.get(local[i]);
     }
 
     /** Execute arbitrary absolute slots, including freehand formations, through the same navigator. */
@@ -532,7 +569,7 @@ public final class NativeFormationController {
             boolean columnTransit = state.dispersed && travelling;
             Vec3 desired = columnTransit
                     ? trailPosition(state, transitIndex)
-                    : worldSlot(state.center, slotHeading, offset);
+                    : worldSlot(state.center, slotHeading, irregular(state, recruit.getUUID(), offset));
             // Combat frontage: a dismounted man may fight an enemy inside the leash of his own
             // slot (engaged by order, or a held line defending itself). Beyond the leash he
             // drops the target and returns to his place; the formation keeps owning him.
@@ -825,7 +862,34 @@ public final class NativeFormationController {
     public static Vec3 slotPosition(UUID groupId, UUID recruitId) {
         State state = groupId == null ? null : STATES.get(groupId);
         FormationSlotMath.Offset offset = state == null ? null : state.offsets.get(recruitId);
-        return offset == null ? null : worldSlot(state.center, state.slotHeading, offset);
+        return offset == null ? null : worldSlot(state.center, state.slotHeading, irregular(state, recruitId, offset));
+    }
+
+    /**
+     * Discipline irregularity of the desired position (never of the canonical slot, which
+     * rank refill and assignment keep using). Cohesion measures men against these same
+     * positions, so a sloppy but steady levy is not reported as disordered.
+     */
+    private static FormationSlotMath.Offset irregular(State state, UUID recruitId, FormationSlotMath.Offset offset) {
+        if (offset == null || !RTSServerConfig.DISCIPLINE_IRREGULARITY.get()) return offset;
+        if (state.rankDepth < 0.0D) {
+            java.util.Set<Double> backs = new java.util.HashSet<>();
+            java.util.Set<Double> rights = new java.util.HashSet<>();
+            for (FormationSlotMath.Offset o : state.offsets.values()) {
+                backs.add(Math.round(o.back() * 100.0D) / 100.0D);
+                rights.add(Math.round(o.right() * 100.0D) / 100.0D);
+            }
+            state.rankDepth = FormationIrregularity.step(backs, 1.1D);
+            state.fileWidth = FormationIrregularity.step(rights, 1.0D);
+        }
+        long now = state.disciplineSampledAt;
+        if (state.disciplineTick++ % 40 == 0 || now == 0L) {
+            double sampled = ee.lastpagans.recruitsrtscamera.battle.BattleMechanicsManager.discipline(state.groupId);
+            // Gradual correction: a change of Discipline re-dresses the ranks over seconds.
+            state.discipline = now == 0L ? sampled : state.discipline + (sampled - state.discipline) * 0.25D;
+            state.disciplineSampledAt = 1L;
+        }
+        return FormationIrregularity.apply(offset, recruitId, state.discipline, state.rankDepth, state.fileWidth);
     }
 
     private static boolean drive(
@@ -1437,6 +1501,11 @@ public final class NativeFormationController {
         long lastSlotSyncAt = Long.MIN_VALUE;
         float slotHeading;
         double cohesionScale = 0.20D;
+        double rankDepth = -1.0D;
+        double fileWidth = 1.0D;
+        double discipline = 30.0D;
+        long disciplineSampledAt;
+        long disciplineTick;
         double pendingRouteDistance;
         boolean pendingRouteContinuity;
 

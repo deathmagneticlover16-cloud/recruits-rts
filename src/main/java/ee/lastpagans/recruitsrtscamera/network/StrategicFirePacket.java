@@ -1,6 +1,5 @@
 package ee.lastpagans.recruitsrtscamera.network;
 
-import ee.lastpagans.recruitsrtscamera.compat.OrderRelayCompat;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.IStrategicFire;
 import com.talhanation.recruits.entities.SiegeEngineerEntity;
@@ -59,15 +58,14 @@ public record StrategicFirePacket(List<UUID> groupIds, BlockPos targetBlock, Vec
 
     public static void handle(StrategicFirePacket packet, Supplier<NetworkEvent.Context> supplier) {
         NetworkEvent.Context context = supplier.get();
-        context.enqueueWork(() -> OrderRelayCompat.executeOrRelay(
-                context, packet.groupIds(), "order_fire_conc",
-                () -> execute(packet, context.getSender())
-        ));
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), packet));
         context.setPacketHandled(true);
     }
 
-    private static void execute(StrategicFirePacket packet, ServerPlayer sender) {
-        if (!ServerPacketGuard.allow(sender) || packet.groupIds.isEmpty()) {
+    static void execute(StrategicFirePacket packet, ServerPlayer sender) {
+        if (packet.groupIds.isEmpty()) {
             return;
         }
         if (!Double.isFinite(packet.target.x) || !Double.isFinite(packet.target.y)

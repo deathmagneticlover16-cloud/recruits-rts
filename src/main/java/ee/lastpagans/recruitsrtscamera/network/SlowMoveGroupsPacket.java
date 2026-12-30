@@ -1,7 +1,6 @@
 package ee.lastpagans.recruitsrtscamera.network;
 
 import ee.lastpagans.recruitsrtscamera.combat.RTSGroupAttackManager;
-import ee.lastpagans.recruitsrtscamera.compat.OrderRelayCompat;
 import ee.lastpagans.recruitsrtscamera.server.ServerPacketGuard;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.util.FormationUtils;
@@ -66,10 +65,9 @@ public record SlowMoveGroupsPacket(List<UUID> groupIds, Vec3 target) {
 
     public static void handle(SlowMoveGroupsPacket packet, Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
-        context.enqueueWork(() -> OrderRelayCompat.executeOrRelay(
-                context, packet.groupIds(), "order_forward",
-                () -> execute(packet, context.getSender(), false)
-        ));
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), packet));
         context.setPacketHandled(true);
     }
 
@@ -81,8 +79,8 @@ public record SlowMoveGroupsPacket(List<UUID> groupIds, Vec3 target) {
         execute(packet, sender, true);
     }
 
-    private static void execute(SlowMoveGroupsPacket packet, ServerPlayer sender, boolean routeStep) {
-        if (!ServerPacketGuard.allow(sender) || packet.groupIds.isEmpty()) {
+    static void execute(SlowMoveGroupsPacket packet, ServerPlayer sender, boolean routeStep) {
+        if (packet.groupIds.isEmpty()) {
             return;
         }
         if (RTSGroupAttackManager.rejectMoveDuringCombatGrace(sender, packet.groupIds)) return;

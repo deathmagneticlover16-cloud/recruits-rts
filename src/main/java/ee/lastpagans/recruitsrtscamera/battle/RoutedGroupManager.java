@@ -132,15 +132,34 @@ public final class RoutedGroupManager {
      * withdrawal differs only in that its survivors always rally (no desertion) and it costs no
      * rout shock. A rout that begins while withdrawing escalates the existing record.
      */
+    /** Who started an escape: panic, the player's order, or the officer's own decision. */
+    public enum Origin { ROUT, PLAYER_ORDER, OFFICER_INITIATIVE }
+
+    private static final java.util.Map<UUID, Origin> ORIGINS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Origin of the regiment's current escape, or null when it is not escaping. */
+    public static Origin origin(UUID groupId) {
+        return groupId == null || !isGroupRouting(groupId) ? null : ORIGINS.get(groupId);
+    }
+
     public static void begin(ServerLevel level, UUID groupId, UUID ownerId,
                              List<AbstractRecruitEntity> loaded, boolean voluntary) {
+        begin(level, groupId, ownerId, loaded, voluntary, voluntary ? Origin.PLAYER_ORDER : Origin.ROUT);
+    }
+
+    public static void begin(ServerLevel level, UUID groupId, UUID ownerId,
+                             List<AbstractRecruitEntity> loaded, boolean voluntary, Origin origin) {
         if (!ServerThreadGate.onServerThread(level)) {
             List<AbstractRecruitEntity> copy = List.copyOf(loaded);
-            ServerThreadGate.later(() -> begin(level, groupId, ownerId, copy, voluntary));
+            ServerThreadGate.later(() -> begin(level, groupId, ownerId, copy, voluntary, origin));
             return;
         }
         if (RTSRoutingSavedData.get(level).containsGroup(groupId)) {
-            if (!voluntary) RTSRoutingSavedData.get(level).escalate(groupId);
+            if (!voluntary) {
+                RTSRoutingSavedData.get(level).escalate(groupId);
+                ORIGINS.put(groupId, Origin.ROUT);
+                ee.lastpagans.recruitsrtscamera.command.OrderTransmission.cancelGroup(groupId, "Routing");
+            }
             return;
         }
         Set<UUID> members = new LinkedHashSet<>();
@@ -156,6 +175,9 @@ public final class RoutedGroupManager {
             if (enemy != null) direction = horizontal(sample.position().subtract(enemy.position())).normalize();
         }
         RTSRoutingSavedData.get(level).begin(groupId, ownerId, members, direction, voluntary);
+        ORIGINS.put(groupId, origin == null ? (voluntary ? Origin.PLAYER_ORDER : Origin.ROUT) : origin);
+        // Undelivered orders are obsolete once the regiment escapes; nothing resurrects them.
+        ee.lastpagans.recruitsrtscamera.command.OrderTransmission.cancelGroup(groupId, voluntary ? "Withdrawing" : "Routing");
         ChargeManager.end(groupId, ee.lastpagans.recruitsrtscamera.regiment.ChargeSession.EndReason.ROUTED, level.getGameTime());
         RTSMovementBoostManager.cancelForcedOrders(List.of(groupId));
         RTSGroupAttackManager.cancel(List.of(groupId));
@@ -589,6 +611,7 @@ public final class RoutedGroupManager {
 
     @SubscribeEvent
     public static void onStop(ServerStoppedEvent event) {
+        ORIGINS.clear();
         ACTIVE.clear();
         SAFE_SECONDS.clear();
         ENFORCE_QUEUED.clear();

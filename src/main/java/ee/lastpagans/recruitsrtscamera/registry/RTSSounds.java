@@ -17,15 +17,6 @@ public final class RTSSounds {
             RecruitsRTSCameraMod.MOD_ID
     );
 
-    public static final RegistryObject<SoundEvent> ADVISOR_GENERAL_ATTACKED = register("advisor_general_attacked");
-    public static final RegistryObject<SoundEvent> ADVISOR_UNIT_ROUT = register("advisor_unit_rout");
-    public static final RegistryObject<SoundEvent> ADVISOR_UNITS_TIRED = register("advisor_units_tired");
-    public static final RegistryObject<SoundEvent> ADVISOR_UNIT_FALLEN = register("advisor_unit_fallen");
-    public static final RegistryObject<SoundEvent> ADVISOR_AMMO_DEPLETED = register("advisor_ammo_depleted");
-    public static final RegistryObject<SoundEvent> ADVISOR_UNITS_EXHAUSTED = register("advisor_units_exhausted");
-    public static final RegistryObject<SoundEvent> ADVISOR_ENEMY_COMMANDER_FALLEN = register("advisor_enemy_commander_fallen");
-    public static final RegistryObject<SoundEvent> ADVISOR_ENEMY_UNIT_ROUT = register("advisor_enemy_unit_rout");
-    public static final RegistryObject<SoundEvent> ADVISOR_ARTILLERY_ATTACKED = register("advisor_artillery_attacked");
     public static final RegistryObject<SoundEvent> CAVALRY_RUMBLE = register("cavalry_rumble");
     public static final RegistryObject<SoundEvent> CAVALRY_RUMBLE_DISTANT = register("cavalry_rumble_distant");
     public static final RegistryObject<SoundEvent> JAVELIN_GROUND_HIT = register("javelin_ground_hit");

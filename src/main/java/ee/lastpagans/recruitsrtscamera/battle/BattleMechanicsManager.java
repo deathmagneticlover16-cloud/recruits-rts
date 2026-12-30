@@ -7,13 +7,12 @@ import com.talhanation.recruits.entities.SiegeEngineerEntity;
 import com.talhanation.recruits.world.RecruitsGroup;
 import com.talhanation.recruits.world.RecruitsGroupsSaveData;
 import ee.lastpagans.recruitsrtscamera.RecruitsRTSCameraMod;
-import ee.lastpagans.recruitsrtscamera.advisor.AdvisorEvent;
 import ee.lastpagans.recruitsrtscamera.animation.CommanderAnimationHints;
 import ee.lastpagans.recruitsrtscamera.combat.TacticalCombatManager;
 import ee.lastpagans.recruitsrtscamera.formation.FormationRuntime;
 import ee.lastpagans.recruitsrtscamera.combat.RTSGroupAttackManager;
 import ee.lastpagans.recruitsrtscamera.movement.RTSMovementBoostManager;
-import ee.lastpagans.recruitsrtscamera.network.AdvisorEventPacket;
+import ee.lastpagans.recruitsrtscamera.command.BattlefieldReports;
 import ee.lastpagans.recruitsrtscamera.network.BattleStateSyncPacket;
 import ee.lastpagans.recruitsrtscamera.network.RTSCameraNetwork;
 import ee.lastpagans.recruitsrtscamera.persistence.RTSBattleSavedData;
@@ -124,7 +123,6 @@ public final class BattleMechanicsManager {
     private static final Map<UUID, Vec3> LAST_POSITIONS = new ConcurrentHashMap<>();
     private static final Map<UUID, CombatState> COMBAT = new ConcurrentHashMap<>();
     private static final Map<UUID, RegimentState> REGIMENTS = new ConcurrentHashMap<>();
-    private static final Map<String, Long> ADVISOR_COOLDOWNS = new ConcurrentHashMap<>();
     /** Dispatch (any thread) is separate from execution (server thread); see MoraleShockService. */
     private static final MoraleShockService SHOCKS = new MoraleShockService(work -> ServerThreadGate.defer(null, work));
     private static int tickCounter;
@@ -200,7 +198,6 @@ public final class BattleMechanicsManager {
         if (victim instanceof ServerPlayer player) {
             if ((BodyguardManager.isRtsActive(player) || BodyguardManager.getBodyguard(player) != null)
                     && amount > 0.0F) {
-                notifyAdvisor(player, AdvisorEvent.GENERAL_ATTACKED, 20 * 9, now);
                 if (attacker != null && !player.isAlliedTo(attacker)) {
                     rallyBodyguardGuard(player, attacker);
                 }
@@ -228,8 +225,8 @@ public final class BattleMechanicsManager {
         }
 
         ServerPlayer owner = recruit.level().getServer().getPlayerList().getPlayer(recruit.getOwnerUUID());
-        if (recruit instanceof SiegeEngineerEntity && owner != null) {
-            notifyAdvisor(owner, AdvisorEvent.ARTILLERY_ATTACKED, 20 * 10, now);
+        if (recruit instanceof SiegeEngineerEntity && owner != null && hostile && amount > 0.0F) {
+            BattlefieldReports.report((ServerLevel) recruit.level(), groupId, owner.getUUID(), BattlefieldReports.Report.ENGINES_ATTACKED);
         }
 
         if (attacker != null && !recruit.isAlliedTo(attacker)) {
@@ -253,7 +250,10 @@ public final class BattleMechanicsManager {
             // Assignment authority first: was this the assigned officer of his regiment?
             UUID assignedGroup = recruit instanceof CommanderEntity
                     ? RTSOfficerSavedData.get(level).groupOf(recruit.getUUID()) : null;
-            if (groupId != null && recruit.getOwnerUUID() != null) recordCasualty(level, recruit, groupId);
+            if (groupId != null && recruit.getOwnerUUID() != null) {
+                recordCasualty(level, recruit, groupId);
+                confirmDestroyed(level, recruit, groupId);
+            }
             if (groupId != null && carriesMoraleItem(recruit)) {
                 // Losing the standard is a one-time shock, not a permanent aura penalty. The
                 // standard resistance disappears because the dead bearer no longer carries it.
@@ -263,12 +263,9 @@ public final class BattleMechanicsManager {
                 // Only the assigned officer's death is a command shock, and only to his regiment.
                 // A Commander Recruit who merely stands in the group is an ordinary casualty.
                 applyShock(level, assignedGroup, "officer:" + recruit.getUUID(), OFFICER_DEATH_SHOCK);
-                ServerPlayer owner = recruit.getOwnerUUID() == null ? null
-                        : level.getServer().getPlayerList().getPlayer(recruit.getOwnerUUID());
-                if (owner != null) {
-                    owner.displayClientMessage(Component.literal("[" + recruit.getName().getString()
-                            + "] has fallen!"), true);
-                }
+                BattlefieldReports.critical(level, recruit.getOwnerUUID(), recruit.position(),
+                        BattlefieldReports.Critical.OFFICER_FALLEN, recruit.getName().getString() + " of "
+                                + ee.lastpagans.recruitsrtscamera.command.GroupLookup.name(level, assignedGroup));
             }
             if (recruit instanceof CommanderEntity) OfficerService.onOfficerDeath(level, recruit.getUUID());
             return;
@@ -310,6 +307,7 @@ public final class BattleMechanicsManager {
         }
         record.reconcileStrength(liveCount(level, groupId) + 1);
         double shock = record.recordLoss(recruit.getUUID(), now, RTSServerConfig.CASUALTY_SHOCK_SCALE.get());
+        REGIMENTS.computeIfAbsent(groupId, id -> new RegimentState()).lastLossTick = now;
         data.changed();
         if (shock > 0.0D) applyShock(level, groupId, "casualties:" + record.battleId + ":" + recruit.getUUID(), shock);
     }
@@ -507,6 +505,12 @@ public final class BattleMechanicsManager {
         }
     }
 
+    /** Last sampled Discipline capability of a regiment (30 when never sampled). Any thread. */
+    public static double discipline(UUID groupId) {
+        RegimentState state = groupId == null ? null : REGIMENTS.get(groupId);
+        return state == null ? 30.0D : state.discipline;
+    }
+
     /** Current cohesion (0..1) of a regiment; 1 when it has not been sampled. Any thread. */
     public static double cohesion(UUID groupId) {
         RegimentState state = groupId == null ? null : REGIMENTS.get(groupId);
@@ -621,11 +625,9 @@ public final class BattleMechanicsManager {
             float fatigue = group.averageExhaustion();
             if (fatigue >= ExhaustionStages.EXHAUSTED && !state.exhaustedWarned) {
                 state.exhaustedWarned = true;
-                notifyAdvisor(server.getPlayerList().getPlayer(group.ownerId), AdvisorEvent.UNITS_EXHAUSTED, 20 * 14, now);
-            } else if (fatigue >= ExhaustionStages.TIRED && !state.tiredWarned) {
-                state.tiredWarned = true;
-                notifyAdvisor(server.getPlayerList().getPlayer(group.ownerId), AdvisorEvent.UNITS_TIRED, 20 * 12, now);
+                BattlefieldReports.report(group.level, group.groupId, group.ownerId, BattlefieldReports.Report.EXHAUSTED);
             }
+            officerReports(group, regiment, state, record, moraleState, now);
 
             // A battle ends only after a continuous verified safe window, never after a lull.
             if (moraleState != MoraleMath.State.ROUTED.wire && !RoutedGroupManager.isGroupRouting(group.groupId)
@@ -638,10 +640,8 @@ public final class BattleMechanicsManager {
         for (Map.Entry<UUID, CombatState> entry : List.copyOf(COMBAT.entrySet())) {
             if (seen.contains(entry.getKey())) continue;
             CombatState state = entry.getValue();
-            if (!state.routedThisBattle && state.lastCount > 0 && now - state.lastCombatTick <= COMBAT_SESSION_TIMEOUT) {
-                notifyAdvisor(server.getPlayerList().getPlayer(state.ownerId), AdvisorEvent.UNIT_FALLEN, 20 * 8, now);
-                state.lastCount = 0;
-            }
+            // A regiment that is merely no longer loaded is not reported as destroyed; confirmed
+            // destruction is decided from verified deaths in handleDeath.
             // Unloaded (not routing): forget the runtime session; the persisted battle record
             // stays, so an unload neither ends the battle nor erases its losses.
             if (now - state.lastCombatTick > COMBAT_SESSION_TIMEOUT && !RoutedGroupManager.isGroupRouting(entry.getKey())) {
@@ -698,10 +698,11 @@ public final class BattleMechanicsManager {
                     RTSBattleSavedData.get(group.level).changed();
                 }
             }
-            if (!combat.routAdvisorTriggered) {
-                combat.routAdvisorTriggered = true;
-                notifyAdvisor(group.level.getServer().getPlayerList().getPlayer(group.ownerId),
-                        AdvisorEvent.UNIT_ROUT, 20 * 7, now);
+            if (!alreadyRouting && !combat.routReported) {
+                // Involuntary panic begins locally; only the news of it travels to the marshal.
+                combat.routReported = true;
+                BattlefieldReports.critical(group.level, group.groupId, group.ownerId, BattlefieldReports.Critical.BROKEN);
+                reportBrokenLine(group);
             }
             RoutedGroupManager.begin(group.level, group.groupId, group.ownerId, group.members, false);
             int episode = current == null ? 0 : current.routEpisodes();
@@ -997,6 +998,12 @@ public final class BattleMechanicsManager {
         RegimentState regiment = REGIMENTS.computeIfAbsent(groupId, id -> new RegimentState());
         regiment.machine.rallied();
         regiment.lastRallyReason = "rallied with " + members.size() + " men";
+        if (level != null) {
+            UUID ownerId = members.get(0).getOwnerUUID();
+            BattlefieldReports.critical(level, groupId, ownerId, BattlefieldReports.Critical.RALLIED);
+            BattlefieldReports.report(level, groupId, ownerId, BattlefieldReports.Report.RALLIED);
+        }
+        if (state != null) state.routReported = false;
         BattleRecord record = level == null ? null : RTSBattleSavedData.get(level).battle(groupId);
         boolean floor = record == null || record.claimRallyFloor();
         if (record != null) RTSBattleSavedData.get(level).changed();
@@ -1078,7 +1085,8 @@ public final class BattleMechanicsManager {
                 capabilities, group.averageWeight(), group.averageCapacity(), (float) pooledRatio,
                 Encumbrance.of(pooledRatio), group.averageFood(), group.averageExperience(),
                 RegimentOrderRegistry.order(group.groupId).ordinal(), ChargeManager.phase(group.groupId).ordinal(),
-                reasons, modifiers, OfficerService.view(group.level, group.groupId, group.ownerId));
+                reasons, modifiers, OfficerService.view(group.level, group.groupId, group.ownerId),
+                ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.mask(group.members));
     }
 
     private static void touchCombat(ServerLevel level, AbstractRecruitEntity recruit, long now) {
@@ -1235,21 +1243,129 @@ public final class BattleMechanicsManager {
         return new Vec3(x / n, y / n, z / n);
     }
 
-    private static void notifyAdvisor(ServerPlayer player, AdvisorEvent event, int cooldown, long now) {
-        if (player == null || event == null || !BodyguardManager.isRtsActive(player)) return;
-        String key = player.getUUID() + ":" + event.name();
-        long last = ADVISOR_COOLDOWNS.getOrDefault(key, Long.MIN_VALUE / 4);
-        if (now - last < cooldown) return;
-        ADVISOR_COOLDOWNS.put(key, now);
-        RTSCameraNetwork.CHANNEL.send(
-                PacketDistributor.PLAYER.with(() -> player),
-                new AdvisorEventPacket(event)
-        );
+    /** Officer reports and the officer's own withdrawal decision for one sampled regiment. */
+    private static void officerReports(GroupRuntime group, RegimentState regiment, CombatState combat,
+                                       BattleRecord record, int moraleState, long now) {
+        if (moraleState == MoraleMath.State.WAVERING.wire && regiment.lastReportedState != moraleState
+                && !RoutedGroupManager.isGroupRouting(group.groupId)) {
+            BattlefieldReports.report(group.level, group.groupId, group.ownerId, BattlefieldReports.Report.WAVERING);
+        }
+        regiment.lastReportedState = moraleState;
+        boolean flanked = regiment.pressureRate > 0.01D
+                && (regiment.pressureReasons & (PressureMath.REASON_FLANK | PressureMath.REASON_REAR)) != 0;
+        if (flanked && !regiment.flankReported) {
+            regiment.flankReported = BattlefieldReports.report(group.level, group.groupId, group.ownerId,
+                    BattlefieldReports.Report.OUTFLANKED) || regiment.flankReported;
+        } else if (!flanked) {
+            regiment.flankReported = false;
+        }
+        if (record != null && group.shooters > 0 && group.shooters * 2 >= group.members.size()
+                && group.shooterAmmo <= (long) group.shooters * 4L && regiment.ammoReportedBattle != record.battleId) {
+            regiment.ammoReportedBattle = record.battleId;
+            BattlefieldReports.report(group.level, group.groupId, group.ownerId, BattlefieldReports.Report.AMMO_LOW);
+        }
+        evaluateOfficerWithdrawal(group, regiment, record, moraleState, now);
+    }
+
+    private static ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules.Settings withdrawalSettings() {
+        return new ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules.Settings(
+                RTSServerConfig.OFFICER_WITHDRAWAL_ENABLED.get(), RTSServerConfig.OFFICER_WITHDRAWAL_MORALE_BAND.get(),
+                RTSServerConfig.OFFICER_WITHDRAWAL_CONFIRM_SECONDS.get(), RTSServerConfig.OFFICER_WITHDRAWAL_MIN_LOSS_FRACTION.get());
+    }
+
+    private static ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules.Inputs withdrawalInputs(
+            GroupRuntime group, RegimentState regiment, BattleRecord record, int moraleState, long now) {
+        int p = regiment.pressureRate > 0.01D ? regiment.pressureReasons : 0;
+        boolean flank = (p & PressureMath.REASON_FLANK) != 0;
+        boolean rear = (p & PressureMath.REASON_REAR) != 0;
+        boolean escaping = RoutedGroupManager.isGroupRouting(group.groupId) || moraleState == MoraleMath.State.RALLYING.wire
+                || moraleState == MoraleMath.State.ROUTED.wire;
+        return new ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules.Inputs(
+                record != null, record != null && regiment.officerWithdrawBattle == record.battleId,
+                OfficerService.officer(group.level, group.groupId, group.ownerId) != null, escaping,
+                moraleState == MoraleMath.State.WAVERING.wire, averageMorale(group.members), MoraleMath.routThreshold(archerMajorityInMelee(group)),
+                regiment.pressureRate, record == null ? 0.0D : record.lossFraction(),
+                (now - regiment.lastLossTick) / 20.0D, regiment.cohesion,
+                (p & PressureMath.REASON_OUTNUMBERED) != 0, flank || rear, flank && rear);
+    }
+
+    /**
+     * The rare autonomous withdrawal: every condition continuously for the confirmation window,
+     * a "cannot hold" warning first, then the existing withdrawal pipeline. Once per battle.
+     */
+    private static void evaluateOfficerWithdrawal(GroupRuntime group, RegimentState regiment, BattleRecord record,
+                                                  int moraleState, long now) {
+        var settings = withdrawalSettings();
+        var check = ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules.evaluate(
+                withdrawalInputs(group, regiment, record, moraleState, now), settings);
+        var event = regiment.withdrawal.sample(check, SAMPLE_INTERVAL / 20.0D, settings);
+        if (event == ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules.Tracker.Event.WARN) {
+            BattlefieldReports.report(group.level, group.groupId, group.ownerId, BattlefieldReports.Report.CANNOT_HOLD);
+        } else if (event == ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules.Tracker.Event.WITHDRAW && record != null) {
+            regiment.officerWithdrawBattle = record.battleId;
+            RoutedGroupManager.begin(group.level, group.groupId, group.ownerId, group.members, true,
+                    RoutedGroupManager.Origin.OFFICER_INITIATIVE);
+            BattlefieldReports.critical(group.level, group.groupId, group.ownerId, BattlefieldReports.Critical.WITHDRAWING);
+            BattlefieldReports.report(group.level, group.groupId, group.ownerId, BattlefieldReports.Report.WITHDRAWING);
+        }
+    }
+
+    /** Debug line for {@code /rtsofficer withdrawal}: the first failing condition and progress. */
+    public static String withdrawalDiagnostics(UUID groupId) {
+        RegimentState regiment = groupId == null ? null : REGIMENTS.get(groupId);
+        if (regiment == null) return "No sampled state for that regiment yet.";
+        var tracker = regiment.withdrawal;
+        return "officer withdrawal: " + tracker.last().name() + " (" + tracker.last().description + ")"
+                + String.format(java.util.Locale.ROOT, " · held %.0fs/%ds", tracker.heldSeconds(),
+                RTSServerConfig.OFFICER_WITHDRAWAL_CONFIRM_SECONDS.get())
+                + (regiment.officerWithdrawBattle >= 0 ? " · used in battle " + regiment.officerWithdrawBattle : "");
+    }
+
+    /** Hostile regiments in contact with a regiment that just broke get their officer's report. */
+    private static void reportBrokenLine(GroupRuntime routed) {
+        Vec3 centre = routed.centre();
+        Set<UUID> reported = new HashSet<>();
+        for (AbstractRecruitEntity other : RecruitSpatialIndex.nearby(routed.level, centre, 20.0D)) {
+            UUID otherGroup = other.getGroup();
+            UUID otherOwner = other.getOwnerUUID();
+            if (otherGroup == null || otherOwner == null || otherOwner.equals(routed.ownerId) || !other.isAlive()) continue;
+            if (routed.members.isEmpty() || routed.members.get(0).isAlliedTo(other)) continue;
+            if (!reported.add(otherGroup) || reported.size() > 3) continue;
+            RegimentState state = REGIMENTS.get(otherGroup);
+            if (state == null || routed.level.getGameTime() - state.lastContactTick > RECENT_DAMAGE_TICKS) continue;
+            BattlefieldReports.report(routed.level, otherGroup, otherOwner, BattlefieldReports.Report.BROKE_LINES);
+        }
+    }
+
+    /**
+     * Destruction is confirmed only from verified deaths: every member the native group still
+     * lists is dead in this battle's record (or is the man who just died). A regiment that is
+     * unloaded, transferred or disbanded is never reported destroyed.
+     */
+    private static void confirmDestroyed(ServerLevel level, AbstractRecruitEntity dead, UUID groupId) {
+        UUID ownerId = dead.getOwnerUUID();
+        BattleRecord record = RTSBattleSavedData.get(level).battle(groupId);
+        if (record == null || ownerId == null) return;
+        for (AbstractRecruitEntity member : RecruitSpatialIndex.group(level, groupId)) {
+            if (member != dead && member.isAlive() && !member.isRemoved()) return;
+        }
+        var group = ee.lastpagans.recruitsrtscamera.command.GroupLookup.find(level, groupId);
+        if (group == null || !ownerId.equals(group.getPlayerUUID())) return;
+        Set<UUID> fallen = new HashSet<>(record.dead());
+        fallen.add(dead.getUUID());
+        if (group.members != null) {
+            for (UUID member : group.members) if (!fallen.contains(member)) return;
+        }
+        RegimentState regiment = REGIMENTS.computeIfAbsent(groupId, id -> new RegimentState());
+        if (regiment.destroyedReported == record.battleId) return;
+        regiment.destroyedReported = record.battleId;
+        BattlefieldReports.critical(level, ownerId, dead.position(), BattlefieldReports.Critical.DESTROYED,
+                ee.lastpagans.recruitsrtscamera.command.GroupLookup.name(group));
     }
 
     public static void clearPlayer(UUID playerId) {
         if (playerId == null) return;
-        ADVISOR_COOLDOWNS.keySet().removeIf(key -> key.startsWith(playerId.toString() + ":"));
+        // Nothing player-keyed remains here (the advisor cooldowns were removed in 0.30).
     }
 
     @SubscribeEvent
@@ -1266,7 +1382,6 @@ public final class BattleMechanicsManager {
         REGIMENTS.clear();
         SHOCKS.clear();
         RTSBattleSavedData.forget();
-        ADVISOR_COOLDOWNS.clear();
         tickCounter = 0;
     }
 
@@ -1276,6 +1391,14 @@ public final class BattleMechanicsManager {
         int reasons;
         double resolve = 35.0D;
         double discipline = 30.0D;
+        long lastLossTick = Long.MIN_VALUE / 4;
+        int lastReportedState = -1;
+        boolean flankReported;
+        long ammoReportedBattle = -1L;
+        long officerWithdrawBattle = -1L;
+        long destroyedReported = -1L;
+        final ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules.Tracker withdrawal =
+                new ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules.Tracker();
         final MoraleMath.StateMachine machine = new MoraleMath.StateMachine();
         final MoraleRecovery.SafeWindow safe = new MoraleRecovery.SafeWindow();
         boolean threatened;
@@ -1445,8 +1568,8 @@ public final class BattleMechanicsManager {
         boolean exhaustedWarned;
         /** True once this group UUID has routed during this combat session. */
         boolean routedThisBattle;
-        /** One-shot gate for UNIT_ROUT advisor audio in this combat session. */
-        boolean routAdvisorTriggered;
+        /** One critical "broken" event per rout episode of this combat session. */
+        boolean routReported;
 
         CombatState(UUID ownerId, int baseline, int lastCount, long lastCombatTick) {
             this.ownerId = ownerId;

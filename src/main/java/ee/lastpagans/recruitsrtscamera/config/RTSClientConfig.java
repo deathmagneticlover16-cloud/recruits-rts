@@ -9,8 +9,6 @@ public final class RTSClientConfig {
     private static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
 
     public static final ForgeConfigSpec.BooleanValue DEBUG_COMMAND_MENU;
-    public static final ForgeConfigSpec.BooleanValue ADVISOR_VOICES_ENABLED;
-    public static final ForgeConfigSpec.BooleanValue ADVISOR_SUBTITLES;
     public static final ForgeConfigSpec.BooleanValue ENEMY_BANNERS_DEFAULT;
     public static final ForgeConfigSpec.BooleanValue UNIT_STATISTICS_DEFAULT;
     public static final ForgeConfigSpec.EnumValue<SelectionHighlightMode> SELECTION_HIGHLIGHT_MODE;
@@ -61,12 +59,6 @@ public final class RTSClientConfig {
                         "Default false for normal play. Ask players to enable this when collecting bug reports or troubleshooting controls."
                 )
                 .define("debugCommandMenu", false);
-        ADVISOR_VOICES_ENABLED = BUILDER
-                .comment("Play the bundled battle-advisor voice pack for important Commander events.")
-                .define("advisorVoices", true);
-        ADVISOR_SUBTITLES = BUILDER
-                .comment("Show a short text subtitle while a battle-advisor line is playing.")
-                .define("advisorSubtitles", true);
         ENEMY_BANNERS_DEFAULT = BUILDER
                 .comment("Default visibility of hostile floating unit banners when RTS mode opens. Can be toggled in-game.")
                 .define("enemyBanners", true);

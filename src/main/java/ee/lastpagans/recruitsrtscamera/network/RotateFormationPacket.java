@@ -1,6 +1,5 @@
 package ee.lastpagans.recruitsrtscamera.network;
 
-import ee.lastpagans.recruitsrtscamera.compat.OrderRelayCompat;
 import ee.lastpagans.recruitsrtscamera.server.ServerPacketGuard;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.util.FormationUtils;
@@ -64,15 +63,19 @@ public record RotateFormationPacket(List<UUID> groupIds, float deltaDegrees) {
 
     public static void handle(RotateFormationPacket packet, Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
-        context.enqueueWork(() -> OrderRelayCompat.executeOrRelay(
-                context, packet.groupIds(), "order_face",
-                () -> execute(packet, context.getSender())
-        ));
+        // Battlefield instructions travel to the regiment: OrderIntake plans them now and
+        // OrderTransmission delivers each regiment's part on its own due tick.
+        context.enqueueWork(() -> OrderIntake.submit(context.getSender(), packet));
         context.setPacketHandled(true);
     }
 
-    private static void execute(RotateFormationPacket packet, ServerPlayer sender) {
-        if (!ServerPacketGuard.allow(sender) || packet.groupIds.isEmpty() || Math.abs(packet.deltaDegrees) < 0.25F) {
+    static void execute(RotateFormationPacket packet, ServerPlayer sender) {
+        execute(packet, sender, null);
+    }
+
+    /** @param plannedPivot the pivot fixed when a multi-group rotation was issued, or null */
+    static void execute(RotateFormationPacket packet, ServerPlayer sender, Vec3 plannedPivot) {
+        if (packet.groupIds.isEmpty() || Math.abs(packet.deltaDegrees) < 0.25F) {
             return;
         }
         RouteManager.cancel(sender, packet.groupIds);
@@ -101,6 +104,11 @@ public record RotateFormationPacket(List<UUID> groupIds, float deltaDegrees) {
         pivotX *= inv;
         pivotY *= inv;
         pivotZ *= inv;
+        if (plannedPivot != null) {
+            pivotX = plannedPivot.x;
+            pivotY = plannedPivot.y;
+            pivotZ = plannedPivot.z;
+        }
         FormationRotationMath.Point pivot = new FormationRotationMath.Point(pivotX, pivotZ);
 
         int rotatedGroups = 0;

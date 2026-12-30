@@ -485,22 +485,22 @@ require(slots, "case CAVALRY_WEDGE -> addCavalryWedge", "wedge needs dedicated f
 require(slots, "1.7D * (spacing <= 1.10D ? 1.30D : 1.0D)",
         "normal mounted geometry must be 1.3x wider without widening loose spacing twice")
 require(formation_service, "previous.spacing() > 1.10D", "frontage dragging must preserve loose spacing")
-require(overlay, "current == FormationKind.CAVALRY_WEDGE", "the wedge command must toggle its active state")
+require(overlay, "RTSCommandFacade.setFormation(current == special", "the specialized command must toggle its active state")
 require(overlay, "? FormationKind.SQUARE", "a second wedge click must restore the default square")
-require(formation_service, "if (active == FormationKind.CAVALRY_WEDGE)",
-        "frontage dragging must recognize an active cavalry wedge")
-require(formation_service, "destination, FormationKind.CAVALRY_WEDGE",
-        "frontage dragging must position a wedge without replacing its geometry")
-require(controller, "current == FormationKind.CAVALRY_WEDGE ? FormationKind.CAVALRY_WEDGE : FormationKind.LINE",
-        "frontage positioning must retain the wedge highlight after Commander menus close")
-require(overlay, "RTSCommandFacade.commonSelectedFormationKind() == FormationKind.CAVALRY_WEDGE",
-        "the wedge button must derive its highlight from persistent selected-formation state")
+require(formation_service, "if (active != null && active.specialized())",
+        "frontage dragging must recognize an active specialized formation (wedge, spear hedge)")
+require(formation_service, "groupId, destination, active,",
+        "frontage dragging must position a specialized formation without replacing its geometry")
+require(controller, "current != null && current.specialized() ? current : FormationKind.LINE",
+        "frontage positioning must retain the specialized highlight after Commander menus close")
+require(overlay, "RTSCommandFacade.commonSelectedFormationKind() == special",
+        "the specialized button must derive its highlight from persistent selected-formation state")
 require(formation_service, "FormationSlotMath.bestRanksForWidth(",
         "server frontage must fit ranks using production mounted spacing")
 require(controller, "FormationSlotMath.create(",
         "frontage preview must use the same production slot generator as the server")
-require(controller, "LOCAL_FORMATIONS.get(groupId) == FormationKind.CAVALRY_WEDGE",
-        "frontage preview must retain active wedge geometry")
+require(controller, "boolean wedge = localKind != null && localKind.specialized();",
+        "frontage preview must retain active specialized geometry")
 require(controller, "FormationSlotMath.bestRanksForWidth(",
         "frontage preview must mirror mounted production rank fitting")
 require(spa, 'Class.forName("com.lastpagans.recruitsspa.RecruitsAnimationsApi")',
@@ -521,8 +521,8 @@ require(mounted_motion, "currentX * 0.30D + requestedX * 0.70D",
         "mounted velocity changes must be damped across ticks")
 require(steering, "TacticalPathfinder.canSteerDirect(level, mover, probe, supportedDescent)",
         "direct mounted velocity must retain terrain and hole safety checks")
-require(formation_packet, "packet.kind == FormationKind.CAVALRY_WEDGE || packet.kind == FormationKind.SQUARE",
-        "wedge and its square toggle must use one native formation controller")
+forbid(formation_packet, "OrderRelayCompat",
+        "wedge, square and every other formation use the one RTS formation controller")
 require(formation, "mover != recruit && (travelling || !arrived)",
         "mounted bodies must retain the route tangent through slow arrival cohesion")
 require(formation, "return 1.0D + 0.22D * Math.min(1.0D, (slotDistance - 1.25D) / 6.0D);",
@@ -839,7 +839,7 @@ require(cavalry_combat, "equippedMeleeDamage", "cavalry impact must include its 
 require(cavalry_combat, "state.lastSpeed", "cavalry impact must scale from measured travel speed")
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/ChargeSession.java"), "genuineAdvance", "charge momentum must come only from a measured genuine advance")
 require(stat_service, "movementPenalty /= 1.75D", "mounted carried weight impact must be 1.75x lower")
-require(network, 'PROTOCOL = "rts-camera-171"', "modifier row in the regiment snapshot requires protocol 171")
+require(network, 'PROTOCOL = "rts-camera-172"', "order transmission, officer reports and formation eligibility require protocol 172")
 require(pathfinder, "supportedRiseAhead", "mounted movement needs an early collision-backed rise probe")
 require(steering, "Math.max(current.y, 0.52D)",
         "local mounted steering must actively lift over a verified one-block rise")
@@ -1242,9 +1242,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.29.1-server.1", "semantic version must be updated")
-require(controller, "0.29.1-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.29.1-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.30.0-server.1", "semantic version must be updated")
+require(controller, "0.30.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.30.0-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1347,4 +1347,60 @@ labels = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/Inspection
 forbid(labels, "textBackgroundSeeThrough", "overhead labels have no plates or backgrounds")
 forbid(labels, "textures/gui/inspection", "overhead labels use vanilla icons only")
 require(labels, "case MORALE -> null", "morale labels are text only")
-print("0.29.1-server.1 source contracts passed")
+
+# --- Update 3: Formations and Battlefield Command (0.30.0) ---------------------------------
+J = "src/main/java/ee/lastpagans/recruitsrtscamera/"
+if (ROOT / (J + "compat/OrderRelayCompat.java")).exists():
+    raise AssertionError("the obsolete Order Relay bridge must be deleted")
+if (ROOT / (J + "advisor")).exists() or (ROOT / (J + "network/AdvisorEventPacket.java")).exists():
+    raise AssertionError("the static advisor must be removed (officer reports replace it)")
+if (ROOT / "src/main/resources/assets/recruits_rts_camera/sounds/advisor").exists():
+    raise AssertionError("unused advisor voice assets must be removed")
+for packet in ("MoveGroupsPacket", "AttackGroupsPacket", "HaltGroupsPacket", "FrontageGroupsPacket",
+               "TranslateGroupsPacket", "RouteGroupsPacket", "HastyMoveGroupsPacket", "SlowMoveGroupsPacket",
+               "SetFormationPacket", "CustomFormationPacket", "RotateFormationPacket", "FormationSpacingPacket",
+               "FireControlPacket", "MovementPacePacket", "TacticsControlPacket", "StrategicFirePacket",
+               "ArmyPresetPacket", "AggroStancePacket"):
+    text = source(J + "network/" + packet + ".java")
+    require(text, "OrderIntake.submit(context.getSender(),", packet + " must be delivered through order transmission")
+    forbid(text, "OrderRelayCompat", packet + " must not use the relay bridge")
+facade = source(J + "client/RTSCommandFacade.java")
+forbid(facade, "new MessageAggro(", "stance changes must not bypass order transmission through native MessageAggro")
+transmission = source(J + "command/OrderTransmission.java")
+require(transmission, "existing.intent.equals(intent)", "identical pending orders coalesce without restarting their timer")
+require(transmission, "Pending old = channels.remove(intent.channel());", "a newer order supersedes only its own channel")
+require(transmission, "revalidate(sender, pending.level, pending.intent)", "delivered orders are revalidated on the due tick")
+require(transmission, "Commander out of contact", "orders are discarded when the commander changes dimension or leaves")
+routing = source(J + "battle/RoutedGroupManager.java")
+require(routing, "OrderTransmission.cancelGroup(groupId", "rout and withdrawal cancel pending orders")
+require(routing, "OFFICER_INITIATIVE", "officer withdrawal uses the existing withdrawal pipeline with its own origin")
+battle = source(J + "battle/BattleMechanicsManager.java")
+forbid(battle, "notifyAdvisor", "the advisor path must be gone")
+forbid(battle, "AdvisorEvent.UNIT_FALLEN", "unloaded regiments must never be reported destroyed")
+require(battle, "confirmDestroyed(level, recruit, groupId)", "destruction is confirmed from verified deaths")
+require(battle, "RoutedGroupManager.Origin.OFFICER_INITIATIVE", "officer withdrawal goes through RoutedGroupManager")
+reports = source(J + "command/BattlefieldReports.java")
+require(reports, "OfficerService.officer(level, groupId, ownerId)", "reports come only from the real, present, assigned officer")
+require(reports, "MessageCourier.send(", "reports travel back with communication delay")
+kind = source(J + "formation/FormationKind.java")
+if kind.index("CAVALRY_WEDGE,") > kind.index("SPEAR_HEDGE;"):
+    raise AssertionError("SPEAR_HEDGE must be appended after CAVALRY_WEDGE (no ordinal shift)")
+special = source(J + "formation/SpecializedFormations.java")
+require(special, 'path.contains("halberd")', "halberds are not spears")
+require(source(J + "network/SetFormationPacket.java"), "SpecializedFormations.refusal(packet.kind, allRecruits)",
+        "specialized eligibility is rechecked on delivery")
+require(source(J + "network/OrderIntake.java"), "SpecializedFormations.refusal(p.kind(), e.getValue())",
+        "invalid specialized requests are refused at issue")
+require(source(J + "battle/ChargeManager.java"), "spearSupport(victim, attacker)",
+        "spear support comes from real neighbouring spears")
+controller_formation = source(J + "formation/NativeFormationController.java")
+require(controller_formation, "irregular(state, recruit.getUUID(), offset)", "Discipline irregularity applies to desired positions")
+require(controller_formation, "refillVacancy(", "rank refill still uses canonical slots")
+config = source(J + "config/RTSServerConfig.java")
+for key in ("minTransmissionSeconds", "blocksPerSecond", "maxTransmissionSeconds", "reactionScale",
+            "moraleBandAboveRout", "confirmSeconds", "minLossFraction", "spearHedgeMajority", "disciplineIrregularity"):
+    require(config, '"' + key + '"', "Update 3 tunable missing: " + key)
+overlay_u3 = source(J + "client/CommanderOverlay.java")
+require(overlay_u3, "Items.CLOCK", "the pending order indicator uses the vanilla clock item")
+forbid(overlay_u3, "AdvisorClient", "the advisor UI must be gone")
+print("0.30.0-server.1 source contracts passed")

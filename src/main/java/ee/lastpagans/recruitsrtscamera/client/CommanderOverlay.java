@@ -8,7 +8,6 @@ import ee.lastpagans.recruitsrtscamera.regiment.modifier.ModifierEffect;
 import ee.lastpagans.recruitsrtscamera.formation.FormationKind;
 import ee.lastpagans.recruitsrtscamera.formation.ArmyPreset;
 import ee.lastpagans.recruitsrtscamera.config.RTSClientConfig;
-import ee.lastpagans.recruitsrtscamera.advisor.AdvisorClient;
 import ee.lastpagans.recruitsrtscamera.math.ScreenProjection;
 import ee.lastpagans.recruitsrtscamera.battle.GroupBattleSnapshot;
 import ee.lastpagans.recruitsrtscamera.regiment.Capability;
@@ -190,7 +189,7 @@ public final class CommanderOverlay {
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && action == GLFW.GLFW_PRESS && overSettingsPopup) {
             List<Bounds> rows = settingsChoiceBounds();
             if (rows.get(0).contains(mouseX, mouseY)) toggleEnemyBanners();
-            else if (rows.get(1).contains(mouseX, mouseY)) AdvisorClient.toggleEnabled();
+            else if (rows.get(1).contains(mouseX, mouseY)) OfficerReportOverlay.toggleEnabled();
             else if (rows.get(2).contains(mouseX, mouseY)) toggleUnitStatistics();
             else if (rows.get(3).contains(mouseX, mouseY)) {
                 RTSClientConfig.BLACK_POWDER_SMOKE_RESOLUTION.set(
@@ -301,12 +300,13 @@ public final class CommanderOverlay {
             RTSCommandFacade.toggleBodyguardFollow();
             return true;
         }
-        if (RTSCommandFacade.selectedHasCavalryMajority()
-                && layout.cavalryWedgeButton().contains(mouseX, mouseY)) {
+        FormationKind special = RTSCommandFacade.selectedSpecializedFormation();
+        if (special != null && layout.cavalryWedgeButton().contains(mouseX, mouseY)) {
             FormationKind current = RTSCommandFacade.commonSelectedFormationKind();
-            RTSCommandFacade.setFormation(current == FormationKind.CAVALRY_WEDGE
-                    ? FormationKind.SQUARE
-                    : FormationKind.CAVALRY_WEDGE);
+            // Toggle back to the shape each specialized formation came from.
+            RTSCommandFacade.setFormation(current == special
+                    ? (special == FormationKind.CAVALRY_WEDGE ? FormationKind.SQUARE : FormationKind.LINE)
+                    : special);
             return true;
         }
         List<RTSCommandFacade.UnitCardView> groups = RTSCommandFacade.unitCards();
@@ -417,6 +417,7 @@ public final class CommanderOverlay {
         }
 
         List<CardHitbox> hitboxes = cardHitboxes(groups, layout);
+        pendingTooltipGroup = null;
         CommanderUiRegistry.record(CommanderUiElementIds.MAIN_UNIT_CARDS,
                 layout.cardsX(), layout.panelY(), layout.cardsRight() - layout.cardsX(), CARD_HEIGHT + 6);
         int mouseX = guiMouseX();
@@ -506,6 +507,7 @@ public final class CommanderOverlay {
                 renderFatigueBar(graphics, b.x1() + 5, b.y2() + 4,
                         CARD_WIDTH - 10, view.averageFatigue());
             }
+            if (renderPendingClock(graphics, view.groupId(), b, mouseX, mouseY)) pendingTooltipGroup = view.groupId();
             if (view.moraleState() == 3) {
                 double phase = (MC.level.getGameTime() + MC.getFrameTime()) * 0.44D;
                 int alpha = 36 + (int) Math.round((Math.sin(phase) * 0.5D + 0.5D) * 92.0D);
@@ -521,6 +523,7 @@ public final class CommanderOverlay {
         }
 
         renderCardDropIndicator(graphics, hitboxes);
+        if (pendingTooltipGroup != null) renderPendingTooltip(graphics, pendingTooltipGroup);
 
         // Draw the shared frame last so selected-card and hover borders cannot erase its
         // continuous outer edge. The frame and tab occur once for the whole visible bundle.
@@ -533,6 +536,61 @@ public final class CommanderOverlay {
             int px = layout.nextButton().x2() - MC.font.width(pageText);
             graphics.drawString(MC.font, pageText, px, layout.panelY() + 7, MUTED, false);
         }
+    }
+
+    private static final int CLOCK_SIZE = 10;
+    private static final net.minecraft.world.item.ItemStack CLOCK_ICON = new net.minecraft.world.item.ItemStack(
+            net.minecraft.world.item.Items.CLOCK);
+    private static UUID pendingTooltipGroup;
+
+    /**
+     * Small vanilla clock and countdown in the card's free lower-right corner while an order
+     * is on its way (one icon, the soonest instruction). Returns true when it is hovered.
+     */
+    private static boolean renderPendingClock(GuiGraphics graphics, UUID groupId, Bounds b, int mouseX, int mouseY) {
+        var entry = ClientPendingOrders.primary(groupId);
+        if (entry == null) return false;
+        int x = b.x2() - 3 - CLOCK_SIZE;
+        int y = b.y2() - 3 - CLOCK_SIZE;
+        graphics.pose().pushPose();
+        graphics.pose().translate(x, y, 0.0F);
+        graphics.pose().scale(CLOCK_SIZE / 16.0F, CLOCK_SIZE / 16.0F, 1.0F);
+        graphics.renderItem(CLOCK_ICON, 0, 0);
+        graphics.pose().popPose();
+        String text = ClientPendingOrders.countdown(entry);
+        int color = entry.phase() == ee.lastpagans.recruitsrtscamera.network.PendingOrdersSyncPacket.PREPARING
+                ? 0xFF9FD98E : 0xFFD2B85B;
+        int tx = x - 1 - MC.font.width(text);
+        graphics.pose().pushPose();
+        graphics.pose().translate(0.0F, 0.0F, 200.0F);
+        graphics.drawString(MC.font, text, tx, y + 2, color, true);
+        graphics.pose().popPose();
+        CommanderUiRegistry.record(CommanderUiElementIds.UNIT_CARD + ".pending_clock", groupId,
+                tx, y, x + CLOCK_SIZE - tx, CLOCK_SIZE, Float.NaN);
+        return RTSCommandFacade.commandCursor() && mouseX >= tx && mouseX < x + CLOCK_SIZE
+                && mouseY >= y && mouseY < y + CLOCK_SIZE;
+    }
+
+    private static void renderPendingTooltip(GuiGraphics graphics, UUID groupId) {
+        List<String> lines = new ArrayList<>(ClientPendingOrders.tooltip(groupId));
+        if (lines.isEmpty()) return;
+        lines.add(0, "ORDERS IN TRANSIT");
+        int width = 0;
+        for (String line : lines) width = Math.max(width, MC.font.width(line));
+        width += 10;
+        int height = 6 + lines.size() * 10;
+        int x = Math.max(4, Math.min(guiMouseX() + 8, virtualGuiWidth() - width - 4));
+        int y = Math.max(4, guiMouseY() - height - 6);
+        graphics.pose().pushPose();
+        graphics.pose().translate(0.0F, 0.0F, 300.0F);
+        graphics.fill(x, y, x + width, y + height, 0xEE11110F);
+        drawBorder(graphics, new Bounds(x, y, x + width, y + height), 0xFF8F825C);
+        int ty = y + 4;
+        for (int i = 0; i < lines.size(); i++) {
+            drawTooltipText(graphics, lines.get(i), x + 5, ty, i == 0 ? GOLD : TEXT);
+            ty += 10;
+        }
+        graphics.pose().popPose();
     }
 
     /**
@@ -1219,9 +1277,9 @@ public final class CommanderOverlay {
         String label = "Enemy Banners: " + (enemyBannersVisible() ? "ON" : "OFF");
         graphics.drawString(MC.font, label, rows.get(0).x1() + 3, rows.get(0).y1() + 5,
                 enemyBannersVisible() ? GOLD : MUTED, false);
-        String advisor = "Advisor: " + (AdvisorClient.enabled() ? "ON" : "OFF");
-        graphics.drawString(MC.font, advisor, rows.get(1).x1() + 3, rows.get(1).y1() + 5,
-                AdvisorClient.enabled() ? GOLD : MUTED, false);
+        String reports = "Officer Reports: " + (OfficerReportOverlay.enabled() ? "ON" : "OFF");
+        graphics.drawString(MC.font, reports, rows.get(1).x1() + 3, rows.get(1).y1() + 5,
+                OfficerReportOverlay.enabled() ? GOLD : MUTED, false);
         Bounds statisticsRow = rows.get(2);
         CommanderUiRegistry.record(CommanderUiElementIds.SETTINGS_UNIT_STATISTICS,
                 statisticsRow.x1(), statisticsRow.y1(), statisticsRow.width(), statisticsRow.height());
@@ -1272,7 +1330,7 @@ public final class CommanderOverlay {
     private static void drawFormationIcon(GuiGraphics graphics, FormationKind kind, int x, int y) {
         // The authored sheet has the original nine rows. Cavalry wedge deliberately reuses
         // the triangle artwork while remaining a separate command and runtime formation.
-        int row = kind == FormationKind.CAVALRY_WEDGE ? FormationKind.TRIANGLE.ordinal()
+        int row = kind != null && kind.specialized() ? kind.iconShape().ordinal()
                 : Math.max(0, Math.min(8, kind.ordinal()));
         graphics.blit(
                 CommanderGuiTextures.FORMATION_ICONS,
@@ -1355,7 +1413,8 @@ public final class CommanderOverlay {
         boolean loose = RTSCommandFacade.selectedLooseSpacing();
         boolean ranged = RTSCommandFacade.selectedHasRangedWeapons();
         boolean rangedMajority = RTSCommandFacade.selectedHasRangedMajority();
-        boolean cavalryMajority = RTSCommandFacade.selectedHasCavalryMajority();
+        FormationKind special = RTSCommandFacade.selectedSpecializedFormation();
+        boolean cavalryMajority = special != null;
         boolean mountableCavalry = RTSCommandFacade.selectedHasMountableCavalry();
         boolean mounted = mountableCavalry && RTSCommandFacade.selectedCavalryMounted();
         boolean fireAtWill = ranged && RTSCommandFacade.selectedFireAtWill();
@@ -1375,7 +1434,8 @@ public final class CommanderOverlay {
         if (rangedMajority) recordUi(CommanderUiElementIds.COMMAND_SKIRMISH, layout.skirmishButton());
         recordUi(CommanderUiElementIds.COMMAND_BODYGUARD, layout.bodyguardButton());
         recordUi(CommanderUiElementIds.COMMAND_BODYGUARD_FOLLOW, layout.bodyguardFollowButton());
-        if (cavalryMajority) recordUi(CommanderUiElementIds.COMMAND_CAVALRY_WEDGE, layout.cavalryWedgeButton());
+        if (cavalryMajority) recordUi(special == FormationKind.SPEAR_HEDGE ? CommanderUiElementIds.COMMAND_SPEAR_HEDGE
+                : CommanderUiElementIds.COMMAND_CAVALRY_WEDGE, layout.cavalryWedgeButton());
 
         renderTextCommandButton(graphics, layout.paceButton(), running ? "<<" : "<", hasSelection, running);
         renderIconCommandButton(graphics, layout.formationButton(),
@@ -1397,8 +1457,7 @@ public final class CommanderOverlay {
         renderIconCommandButton(graphics, layout.bodyguardFollowButton(),
                 CommanderGuiTextures.COMMAND_BODYGUARD_FOLLOW, canFollowBodyguard, followBodyguard);
         if (cavalryMajority) renderFormationCommandButton(graphics, layout.cavalryWedgeButton(),
-                FormationKind.CAVALRY_WEDGE,
-                RTSCommandFacade.commonSelectedFormationKind() == FormationKind.CAVALRY_WEDGE);
+                special, RTSCommandFacade.commonSelectedFormationKind() == special);
 
         if (!RTSCommandFacade.commandCursor()) return;
         int mx = guiMouseX();
@@ -1439,8 +1498,13 @@ public final class CommanderOverlay {
                     canFollowBodyguard ? "Toggle whether the Bodyguard follows your real player."
                             : "Assign a General's Bodyguard first.");
         } else if (cavalryMajority && layout.cavalryWedgeButton().contains(mx, my)) {
-            renderCommandTooltip(graphics, "Cavalry Wedge",
-                    "A cavalry-only wedge that builds speed while it keeps moving.");
+            if (special == FormationKind.SPEAR_HEDGE) {
+                renderCommandTooltip(graphics, "Spear Hedge",
+                        "Compact 2-4 rank spear block. Braces only when halted, facing the enemy and in order.");
+            } else {
+                renderCommandTooltip(graphics, "Cavalry Wedge",
+                        "A cavalry-only wedge that builds speed while it keeps moving.");
+            }
         }
     }
 
@@ -1769,7 +1833,8 @@ public final class CommanderOverlay {
         boolean showMount = RTSCommandFacade.selectedHasCavalryMajority();
         boolean showFire = RTSCommandFacade.selectedHasRangedWeapons();
         boolean showSkirmish = RTSCommandFacade.selectedHasRangedMajority();
-        int commandCount = 7 + (showMount ? 2 : 0) + (showFire ? 1 : 0) + (showSkirmish ? 1 : 0);
+        boolean showSpecial = RTSCommandFacade.selectedSpecializedFormation() != null;
+        int commandCount = 7 + (showMount ? 1 : 0) + (showSpecial ? 1 : 0) + (showFire ? 1 : 0) + (showSkirmish ? 1 : 0);
         int totalButtons = COMMAND_BUTTON_SIZE * commandCount + COMMAND_BUTTON_GAP * (commandCount - 1);
         int buttonX = panelX + Math.max(8, (panelWidth - totalButtons) / 2);
         int buttonY1 = panelBottom - COMMAND_BAR_HEIGHT + 2;
@@ -1804,7 +1869,7 @@ public final class CommanderOverlay {
         buttonX += COMMAND_BUTTON_SIZE + COMMAND_BUTTON_GAP;
         Bounds bodyguardFollow = new Bounds(buttonX, buttonY1, buttonX + COMMAND_BUTTON_SIZE, buttonY2);
         buttonX += COMMAND_BUTTON_SIZE + COMMAND_BUTTON_GAP;
-        Bounds cavalryWedge = showMount
+        Bounds cavalryWedge = showSpecial
                 ? new Bounds(buttonX, buttonY1, buttonX + COMMAND_BUTTON_SIZE, buttonY2)
                 : new Bounds(0, 0, 0, 0);
 

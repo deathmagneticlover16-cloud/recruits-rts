@@ -61,6 +61,15 @@ public final class FormationSlotMath {
                 }
             }
             case CAVALRY_WEDGE -> addCavalryWedge(result, count, side, depth);
+            case SPEAR_HEDGE -> {
+                // Compact block, 2–4 ranks, shoulder to shoulder so rear spears reach past the
+                // front rank. Row 0 is the front; spearmen are assigned to it first.
+                int ranks = requestedRanks >= SpecializedFormationRules.MIN_HEDGE_RANKS
+                        ? Math.min(SpecializedFormationRules.MAX_HEDGE_RANKS, requestedRanks)
+                        : SpecializedFormationRules.hedgeRanks(count);
+                int columns = Math.max(1, (int) Math.ceil(count / (double) ranks));
+                addGrid(result, count, columns, Math.max(0.92D, side * 0.9D), Math.max(0.95D, depth * 0.85D));
+            }
         }
         center(result);
         return List.copyOf(result);

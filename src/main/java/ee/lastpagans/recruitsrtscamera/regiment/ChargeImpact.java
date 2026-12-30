@@ -42,7 +42,13 @@ public final class ChargeImpact {
     }
 
     public static double resistance(Defence d) {
-        return CapabilityMath.clamp01(d.brace()) * (0.4D + 0.6D * CapabilityMath.clamp01(d.cohesion()))
+        return resistance(d, 0.0D);
+    }
+
+    /** @param support spear support of a frontal, braced defender (0 elsewhere) */
+    public static double resistance(Defence d, double support) {
+        double scale = d.flankOrRear() ? 1.0D : supportResistance(support);
+        return scale * CapabilityMath.clamp01(d.brace()) * (0.4D + 0.6D * CapabilityMath.clamp01(d.cohesion()))
                 * (d.flankOrRear() ? 0.25D : 1.0D);
     }
 
@@ -51,8 +57,12 @@ public final class ChargeImpact {
      * @param weaponDamage the striking weapon's own damage
      */
     public static Result resolve(Attack a, Defence d, double impactScale, double weaponDamage) {
+        return resolve(a, d, 0.0D, impactScale, weaponDamage);
+    }
+
+    public static Result resolve(Attack a, Defence d, double support, double impactScale, double weaponDamage) {
         double power = power(a);
-        double resistance = resistance(d);
+        double resistance = resistance(d, support);
         double net = Math.max(0.0D, power - 0.8D * resistance);
         double weapon = Math.max(0.0D, CapabilityMath.finite(weaponDamage));
         double bonus = Math.min(Math.max(1.0D, weapon) * 1.5D + Math.max(0.0D, impactScale),
@@ -74,6 +84,25 @@ public final class ChargeImpact {
      * @param facing dot product of the defender's facing with the direction to the attacker
      * @param braceEquipment 1 for polearm or shield, 0 otherwise
      */
+    /**
+     * Mutual support of a spear-armed front: a braced man flanked and backed by braced spears
+     * (rear-rank points reaching past him) resists more. Support never creates a brace that is
+     * not there, never applies to flank or rear contact, and saturates below immunity.
+     *
+     * @param brace the man's own brace from {@link #brace}
+     * @param support 0..1 share of the supporting spears a full hedge would give him
+     */
+    public static double supportedBrace(double brace, double support) {
+        double b = CapabilityMath.clamp01(brace);
+        if (b <= 0.0D) return 0.0D;
+        return CapabilityMath.clamp01(b + (1.0D - b) * 0.55D * CapabilityMath.clamp01(support)) ;
+    }
+
+    /** Extra resistance from supporting spears (multiplier on resistance, at most 1.35). */
+    public static double supportResistance(double support) {
+        return 1.0D + 0.35D * CapabilityMath.clamp01(support);
+    }
+
     public static double brace(double stationary, double facing, double braceEquipment, double cohesion) {
         double facingTerm = CapabilityMath.clamp01((CapabilityMath.finite(facing) - 0.3D) / 0.6D);
         return CapabilityMath.clamp01(stationary) * facingTerm
