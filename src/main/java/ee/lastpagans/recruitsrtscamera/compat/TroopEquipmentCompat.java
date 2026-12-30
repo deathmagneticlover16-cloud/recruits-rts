@@ -24,7 +24,10 @@ public final class TroopEquipmentCompat {
     private static final Set<String> MUSKET_GUNS = Set.of(
             "musket", "musket_with_bayonet", "musket_with_scope", "blunderbuss", "pistol"
     );
-    /** Ye Olde Boomstick: crossbow-based firearms fired by its own recruit goal. */
+    /**
+     * Ye Olde Boomstick: baseline compatibility only. Its guns keep their own range, accuracy
+     * and rate of fire; RTS adds a carried weight and counts musket balls as their ammunition.
+     */
     private static final String BOOMSTICK_NAMESPACE = "ye_olde_boomstick";
     private static final Set<String> BOOMSTICK_GUNS = Set.of("musket", "rifle");
     private static final Set<String> EPIC_KNIGHTS_NAMESPACES = Set.of(
@@ -50,11 +53,9 @@ public final class TroopEquipmentCompat {
                 || stack.getItem() instanceof TridentItem || isMusketGun(stack));
     }
 
-    /** A black-powder firearm from Musket Mod or Ye Olde Boomstick. */
     public static boolean isMusketGun(ItemStack stack) {
         ResourceLocation id = id(stack);
-        return id != null && (MUSKET_NAMESPACE.equals(id.getNamespace()) && MUSKET_GUNS.contains(id.getPath())
-                || isBoomstickGun(id));
+        return id != null && MUSKET_NAMESPACE.equals(id.getNamespace()) && MUSKET_GUNS.contains(id.getPath());
     }
 
     public static boolean isBoomstickGun(ItemStack stack) {
@@ -65,11 +66,15 @@ public final class TroopEquipmentCompat {
         return id != null && BOOMSTICK_NAMESPACE.equals(id.getNamespace()) && BOOMSTICK_GUNS.contains(id.getPath());
     }
 
-    /** Musket Mod cartridges or Ye Olde Boomstick musket balls. */
     public static boolean isMusketCartridge(ItemStack stack) {
         ResourceLocation id = id(stack);
-        return id != null && (MUSKET_NAMESPACE.equals(id.getNamespace()) && "cartridge".equals(id.getPath())
-                || BOOMSTICK_NAMESPACE.equals(id.getNamespace()) && "musket_ball".equals(id.getPath()));
+        return id != null && MUSKET_NAMESPACE.equals(id.getNamespace()) && "cartridge".equals(id.getPath());
+    }
+
+    /** Ye Olde Boomstick ammunition. */
+    public static boolean isBoomstickAmmunition(ItemStack stack) {
+        ResourceLocation id = id(stack);
+        return id != null && BOOMSTICK_NAMESPACE.equals(id.getNamespace()) && "musket_ball".equals(id.getPath());
     }
 
     /** Musket Mod defines the bayonet value as total melee damage, not bullet damage. */
@@ -91,13 +96,6 @@ public final class TroopEquipmentCompat {
     /** Converts Musket Mod's configured angular standard deviation into the shared 0-100 display. */
     public static double rangedAccuracy(ItemStack stack) {
         if (!isMusketGun(stack)) return Double.NaN;
-        if (isBoomstickGun(stack)) {
-            // Vanilla projectile spread: about 0.0075 rad (0.43 degrees) of deviation per
-            // point of inaccuracy, converted on the same scale as Musket Mod's degrees.
-            double inaccuracy = readNumberField(stack.getItem(), "inaccuracy");
-            return Double.isFinite(inaccuracy)
-                    ? Math.max(0.0D, Math.min(100.0D, 100.0D - inaccuracy * 0.43D * 25.0D)) : Double.NaN;
-        }
         double deviation = invokeNumber(stack.getItem(), "bulletStdDev");
         return Double.isFinite(deviation) ? Math.max(0.0D, Math.min(100.0D, 100.0D - deviation * 25.0D))
                 : Double.NaN;
@@ -106,10 +104,6 @@ public final class TroopEquipmentCompat {
     /** Reports configured shots/minute from GunItem.getLoadingDuration, including Quick Charge. */
     public static double rangedRateOfFire(ItemStack stack) {
         if (!isMusketGun(stack)) return Double.NaN;
-        if (isBoomstickGun(stack)) {
-            double ticks = readNumberField(stack.getItem(), "reloadDurationTicks");
-            return Double.isFinite(ticks) && ticks > 0.0D ? 1200.0D / ticks : Double.NaN;
-        }
         Object duration = invoke(stack.getItem(), "getLoadingDuration", new Class<?>[]{ItemStack.class}, stack);
         if (duration == null) return Double.NaN;
         double stages = invokeNumber(duration, "getLeft");
@@ -132,6 +126,8 @@ public final class TroopEquipmentCompat {
                 default -> 7.0D;
             };
         }
+        // Flintlock long guns of the period weighed roughly 4.5 to 5 kg.
+        if (isBoomstickGun(id)) return 4.8D;
         if (!EPIC_KNIGHTS_NAMESPACES.contains(id.getNamespace())) return Double.NaN;
         double kilograms = invokeEquipmentWeight(stack.getItem());
         return Double.isFinite(kilograms) && kilograms > 0.0D ? kilograms : Double.NaN;
@@ -145,24 +141,6 @@ public final class TroopEquipmentCompat {
     private static ResourceLocation id(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return null;
         return BuiltInRegistries.ITEM.getKey(stack.getItem());
-    }
-
-    /** Reads a numeric instance field declared on the item's class or a superclass. */
-    private static double readNumberField(Object target, String name) {
-        for (Class<?> type = target == null ? null : target.getClass(); type != null; type = type.getSuperclass()) {
-            try {
-                Field field = type.getDeclaredField(name);
-                if (Modifier.isStatic(field.getModifiers())) return Double.NaN;
-                field.setAccessible(true);
-                Object value = field.get(target);
-                return value instanceof Number number ? number.doubleValue() : Double.NaN;
-            } catch (NoSuchFieldException ignored) {
-                // keep walking up
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-                return Double.NaN;
-            }
-        }
-        return Double.NaN;
     }
 
     private static double invokeNumber(Object target, String name) {

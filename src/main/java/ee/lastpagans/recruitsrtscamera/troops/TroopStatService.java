@@ -258,8 +258,8 @@ public final class TroopStatService {
         double total = 0.0D;
         double foodWeight = 0.0D;
         int food = 0;
-        int broadAmmunition = 0, bowAmmunition = 0, crossbowAmmunition = 0, cartridges = 0, throwables = 0, tridents = 0;
-        boolean bow = false, crossbow = false, musket = false, throwing = false, trident = false;
+        int broadAmmunition = 0, bowAmmunition = 0, crossbowAmmunition = 0, cartridges = 0, musketBalls = 0, throwables = 0, tridents = 0;
+        boolean bow = false, crossbow = false, musket = false, boomstick = false, throwing = false, trident = false;
         for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
             ItemStack stack = inventory.getItem(slot);
             if (stack == null || stack.isEmpty()) continue;
@@ -274,9 +274,11 @@ public final class TroopStatService {
             if (BOW_AMMUNITION.test(stack)) bowAmmunition += count;
             if (CROSSBOW_AMMUNITION.test(stack) || isNamedBolt(stack)) crossbowAmmunition += count;
             if (TroopEquipmentCompat.isMusketCartridge(stack)) cartridges += count;
+            if (TroopEquipmentCompat.isBoomstickAmmunition(stack)) musketBalls += count;
             if (ThrowableWeaponManager.isSupportedThrowable(stack)) { throwables += count; throwing = true; }
             Item item = stack.getItem();
             if (TroopEquipmentCompat.isMusketGun(stack)) musket = true;
+            else if (TroopEquipmentCompat.isBoomstickGun(stack)) boomstick = true;
             else if (item instanceof CrossbowItem) crossbow = true;
             else if (item instanceof ProjectileWeaponItem) bow = true;
             if (item instanceof TridentItem) { tridents += count; trident = true; }
@@ -284,16 +286,18 @@ public final class TroopStatService {
         for (ItemStack held : new ItemStack[]{recruit.getMainHandItem(), recruit.getOffhandItem()}) {
             if (held == null || held.isEmpty()) continue;
             if (TroopEquipmentCompat.isMusketGun(held)) musket = true;
+            else if (TroopEquipmentCompat.isBoomstickGun(held)) boomstick = true;
             else if (held.getItem() instanceof CrossbowItem) crossbow = true;
             else if (held.getItem() instanceof ProjectileWeaponItem) bow = true;
         }
         int compatible = 0;
         if (musket) compatible += cartridges;
+        if (boomstick) compatible += musketBalls;
         if (crossbow) compatible += crossbowAmmunition;
         else if (bow) compatible += bowAmmunition;
         if (throwing) compatible += throwables;
         if (trident) compatible += tridents;
-        if (!musket && !crossbow && !bow && !throwing && !trident) {
+        if (!musket && !boomstick && !crossbow && !bow && !throwing && !trident) {
             // Ranged recruit classes whose weapon is supplied by an optional mod we cannot
             // identify keep the earlier recognised-ammunition count rather than reading zero.
             compatible = broadAmmunition;
@@ -357,7 +361,8 @@ public final class TroopStatService {
 
     private static boolean isAmmunition(ItemStack stack) {
         return stack.is(ItemTags.ARROWS) || isNamedAmmunition(stack)
-                || ThrowableWeaponManager.isSupportedThrowable(stack) || TroopEquipmentCompat.isMusketCartridge(stack);
+                || ThrowableWeaponManager.isSupportedThrowable(stack) || TroopEquipmentCompat.isMusketCartridge(stack)
+                || TroopEquipmentCompat.isBoomstickAmmunition(stack);
     }
 
     private static boolean isNamedAmmunition(ItemStack stack) {

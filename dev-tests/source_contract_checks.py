@@ -1242,9 +1242,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.29.0-server.1", "semantic version must be updated")
-require(controller, "0.29.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.29.0-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.29.1-server.1", "semantic version must be updated")
+require(controller, "0.29.1-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.29.1-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1347,4 +1347,4 @@ labels = source("src/main/java/ee/lastpagans/recruitsrtscamera/client/Inspection
 forbid(labels, "textBackgroundSeeThrough", "overhead labels have no plates or backgrounds")
 forbid(labels, "textures/gui/inspection", "overhead labels use vanilla icons only")
 require(labels, "case MORALE -> null", "morale labels are text only")
-print("0.29.0-server.1 source contracts passed")
+print("0.29.1-server.1 source contracts passed")
