@@ -1086,7 +1086,7 @@ public final class BattleMechanicsManager {
                 Encumbrance.of(pooledRatio), group.averageFood(), group.averageExperience(),
                 RegimentOrderRegistry.order(group.groupId).ordinal(), ChargeManager.phase(group.groupId).ordinal(),
                 reasons, modifiers, OfficerService.view(group.level, group.groupId, group.ownerId),
-                ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.mask(group.members));
+                ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.mask(group.level, group.groupId, group.members));
     }
 
     private static void touchCombat(ServerLevel level, AbstractRecruitEntity recruit, long now) {

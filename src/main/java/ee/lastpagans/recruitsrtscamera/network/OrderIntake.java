@@ -177,7 +177,7 @@ public final class OrderIntake {
             planRoute(p, groups, out);
         } else if (packet instanceof SetFormationPacket p) {
             for (Map.Entry<UUID, List<AbstractRecruitEntity>> e : groups.entrySet()) {
-                String refusal = SpecializedFormations.refusal(p.kind(), e.getValue());
+                String refusal = SpecializedFormations.refusal(p.kind(), sender.serverLevel(), e.getKey(), e.getValue());
                 if (refusal != null) {
                     sender.displayClientMessage(Component.literal(refusal), true);
                     continue;

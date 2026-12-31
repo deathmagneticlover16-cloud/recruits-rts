@@ -11,8 +11,14 @@ import java.util.UUID;
  * and it is applied only to the controller's desired position: the canonical logical slot
  * (used for rank refill and assignment) is unchanged. The amplitude is a monotonic function of
  * Discipline: about a third of a rank's depth at 30, much tighter at 60, negligible at 90+,
- * and always smaller across the line than along its depth. It is bounded by the formation's
- * own spacing so neighbours never overlap.</p>
+ * and always smaller across the line than along its depth.</p>
+ *
+ * <p>Collision safety (Update 4): each axis amplitude is also clamped to
+ * {@code (spacing - footprint - clearance) / 2}. Two neighbours can approach by at most twice
+ * the amplitude along an axis, so adjacent men (same rank, same file or diagonal) always keep
+ * at least {@code footprint + clearance} on one axis and their footprints never intersect.
+ * Constant work per soldier; no neighbour scans. Where the spacing is too tight for any
+ * raggedness, the line simply stands straight.</p>
  */
 public final class FormationIrregularity {
     /** Fraction of the rank depth a soldier may stand off his slot (front/back) at Discipline 30. */
@@ -20,6 +26,8 @@ public final class FormationIrregularity {
     /** Lateral deviation relative to the depth deviation. */
     public static final double LATERAL_RATIO = 0.55D;
     public static final double MAX_DEPTH_FRACTION = 0.45D;
+    public static final double DEFAULT_FOOTPRINT = 0.6D;
+    public static final double DEFAULT_CLEARANCE = 0.12D;
 
     private FormationIrregularity() { }
 
@@ -58,12 +66,34 @@ public final class FormationIrregularity {
      */
     public static FormationSlotMath.Offset apply(FormationSlotMath.Offset canonical, UUID soldier, double discipline,
                                                  double rankDepth, double fileWidth) {
+        return apply(canonical, soldier, discipline, rankDepth, fileWidth, DEFAULT_FOOTPRINT, DEFAULT_CLEARANCE);
+    }
+
+    /**
+     * Desired offset for one soldier, collision-safe for the given footprint.
+     *
+     * @param footprint widest body (or mount) in the formation, blocks
+     * @param clearance required gap between neighbouring footprints, blocks
+     */
+    public static FormationSlotMath.Offset apply(FormationSlotMath.Offset canonical, UUID soldier, double discipline,
+                                                 double rankDepth, double fileWidth, double footprint, double clearance) {
         if (canonical == null) return null;
         double depth = depthFraction(discipline);
         if (depth < 1.0E-3D) return canonical;
-        double back = noise(soldier, 0) * depth * Math.max(0.0D, rankDepth);
-        double right = noise(soldier, 1) * depth * LATERAL_RATIO * Math.max(0.0D, fileWidth);
+        double depthAmplitude = Math.min(depth * Math.max(0.0D, rankDepth), safeAmplitude(rankDepth, footprint, clearance));
+        double lateralAmplitude = Math.min(depth * LATERAL_RATIO * Math.max(0.0D, fileWidth),
+                safeAmplitude(fileWidth, footprint, clearance));
+        double back = noise(soldier, 0) * depthAmplitude;
+        double right = noise(soldier, 1) * lateralAmplitude;
         return new FormationSlotMath.Offset(canonical.right() + right, canonical.back() + back);
+    }
+
+    /** Largest per-soldier deviation along an axis that keeps neighbours apart. */
+    public static double safeAmplitude(double spacing, double footprint, double clearance) {
+        double f = Double.isFinite(footprint) ? Math.max(0.0D, footprint) : DEFAULT_FOOTPRINT;
+        double c = Double.isFinite(clearance) ? Math.max(0.0D, clearance) : DEFAULT_CLEARANCE;
+        if (!Double.isFinite(spacing)) return 0.0D;
+        return Math.max(0.0D, (spacing - f - c) * 0.5D);
     }
 
     /** Smallest positive gap between distinct values (rank depth or file width), bounded. */

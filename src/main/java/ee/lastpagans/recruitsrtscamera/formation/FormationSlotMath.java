@@ -70,6 +70,14 @@ public final class FormationSlotMath {
                 int columns = Math.max(1, (int) Math.ceil(count / (double) ranks));
                 addGrid(result, count, columns, Math.max(0.92D, side * 0.9D), Math.max(0.95D, depth * 0.85D));
             }
+            case PIKE_BLOCK -> {
+                // Ordered close ranks, deeper than the hedge; pikemen take the front first.
+                int ranks = requestedRanks >= SpecializedFormationRules.MIN_PIKE_RANKS
+                        ? Math.min(SpecializedFormationRules.MAX_PIKE_RANKS, requestedRanks)
+                        : SpecializedFormationRules.pikeRanks(count);
+                int columns = Math.max(1, (int) Math.ceil(count / (double) ranks));
+                addGrid(result, count, columns, Math.max(0.88D, side * 0.85D), Math.max(0.92D, depth * 0.8D));
+            }
         }
         center(result);
         return List.copyOf(result);

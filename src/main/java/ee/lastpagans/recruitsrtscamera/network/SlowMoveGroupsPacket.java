@@ -84,10 +84,6 @@ public record SlowMoveGroupsPacket(List<UUID> groupIds, Vec3 target) {
             return;
         }
         if (RTSGroupAttackManager.rejectMoveDuringCombatGrace(sender, packet.groupIds)) return;
-        if (!routeStep) {
-            RouteManager.cancel(sender, packet.groupIds);
-            RTSGroupAttackManager.cancelOwned(sender, packet.groupIds);
-        }
         if (!Double.isFinite(packet.target.x) || !Double.isFinite(packet.target.y) || !Double.isFinite(packet.target.z)) {
             return;
         }
@@ -109,6 +105,12 @@ public record SlowMoveGroupsPacket(List<UUID> groupIds, Vec3 target) {
             return;
         }
         if (!ee.lastpagans.recruitsrtscamera.battle.RegimentOrderRegistry.request(sender, groups.keySet(), ee.lastpagans.recruitsrtscamera.regiment.RegimentOrders.Order.MOVE)) return;
+        // Only an accepted order replaces the current movement: cancel the old route/attack here,
+        // after every validation, never before (a refused order leaves the movement untouched).
+        if (!routeStep) {
+            RouteManager.cancel(sender, packet.groupIds);
+            RTSGroupAttackManager.cancelOwned(sender, packet.groupIds);
+        }
 
         BlockPos armySurface = FormationUtils.getPositionOrSurface(sender.serverLevel(), targetBlock);
         Vec3 armyTarget = new Vec3(packet.target.x, armySurface.getY(), packet.target.z);

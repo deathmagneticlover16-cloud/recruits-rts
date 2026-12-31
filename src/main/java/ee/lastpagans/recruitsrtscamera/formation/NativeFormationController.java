@@ -103,7 +103,9 @@ public final class NativeFormationController {
         // reverse order even though the same nearby physical slot was available.
         List<FormationSlotMath.Point> slotPoints = worldSlotPoints(start, heading, offsets);
         int[] assignment = intent.kind() == FormationKind.SPEAR_HEDGE
-                ? spearsForward(units, unitPoints, slotPoints, offsets)
+                ? polesForward(units, unitPoints, slotPoints, offsets, SpecializedFormations::carriesSpear)
+                : intent.kind() == FormationKind.PIKE_BLOCK
+                ? polesForward(units, unitPoints, slotPoints, offsets, SpecializedFormations::carriesPike)
                 : FormationSlotMath.assign(unitPoints, slotPoints);
         Map<UUID, FormationSlotMath.Offset> assigned = new LinkedHashMap<>();
         for (int i = 0; i < units.size() && i < assignment.length; i++) {
@@ -115,6 +117,7 @@ public final class NativeFormationController {
         State state = new State(plan.groupId(), sender.getUUID(), sender.serverLevel().dimension(), intent.kind(), heading, start,
                 plan.destination(), assigned, Map.of(), intent.hold());
         if (continuing) state.cohesionScale = old.cohesionScale;
+        state.movementGeneration = MovementGenerations.advance(plan.groupId());
         STATES.put(plan.groupId(), state);
         for (AbstractRecruitEntity unit : units) {
             claim(unit);
@@ -126,11 +129,12 @@ public final class NativeFormationController {
     }
 
     /**
-     * Spear Hedge: spearmen take the front-most slots, the rest fill behind, each subset
-     * matched by the ordinary minimum-distance assignment so nobody crosses the block.
+     * Spear Hedge / Pike Block: the polearms take the front-most slots, the rest fill behind,
+     * each subset matched by the ordinary minimum-distance assignment so nobody crosses the block.
      */
-    private static int[] spearsForward(List<AbstractRecruitEntity> units, List<FormationSlotMath.Point> unitPoints,
-                                       List<FormationSlotMath.Point> slotPoints, List<FormationSlotMath.Offset> offsets) {
+    private static int[] polesForward(List<AbstractRecruitEntity> units, List<FormationSlotMath.Point> unitPoints,
+                                      List<FormationSlotMath.Point> slotPoints, List<FormationSlotMath.Offset> offsets,
+                                      java.util.function.Predicate<AbstractRecruitEntity> front) {
         int n = Math.min(units.size(), offsets.size());
         List<Integer> order = new ArrayList<>();
         for (int i = 0; i < n; i++) order.add(i);
@@ -138,7 +142,7 @@ public final class NativeFormationController {
         List<Integer> spears = new ArrayList<>();
         List<Integer> others = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            if (SpecializedFormations.carriesSpear(units.get(i))) spears.add(i);
+            if (front.test(units.get(i))) spears.add(i);
             else others.add(i);
         }
         int[] result = new int[n];
@@ -196,6 +200,7 @@ public final class NativeFormationController {
         State state = new State(groupId, sender.getUUID(), sender.serverLevel().dimension(), FormationKind.MARCH, 0.0F, start,
                 destination, offsets, facings == null ? Map.of() : facings, true);
         if (continuing) state.cohesionScale = old.cohesionScale;
+        state.movementGeneration = MovementGenerations.advance(groupId);
         STATES.put(groupId, state);
         for (AbstractRecruitEntity unit : units) {
             claim(unit);
@@ -309,7 +314,10 @@ public final class NativeFormationController {
 
     static void release(MinecraftServer server, UUID groupId, boolean stop) {
         State state = STATES.remove(groupId);
-        if (state != null) releaseMembers(server, state, stop);
+        if (state != null) {
+            MovementGenerations.advance(groupId);
+            releaseMembers(server, state, stop);
+        }
     }
 
     public static void refreshGroundSlots(UUID groupId) {
@@ -449,6 +457,7 @@ public final class NativeFormationController {
                 && !state.routePending && level.getGameTime() >= state.nextRouteAt) {
             Vec3 requestedDestination = state.destination;
             long routeGeneration = state.routeGeneration;
+            long movementGeneration = state.movementGeneration;
             TacticalPathfinder.SearchSession search = TacticalPathfinder.begin(
                     level, representative, state.center, requestedDestination, MAX_FORMATION_SEARCH);
             state.routePending = RecruitAIScheduler.submitIncremental(
@@ -458,13 +467,15 @@ public final class NativeFormationController {
                     deadlineNanos -> {
                         try {
                             if (STATES.get(state.groupId) != state || !representative.isAlive()
-                                    || state.routeGeneration != routeGeneration) {
+                                    || state.routeGeneration != routeGeneration
+                                    || !MovementGenerations.isCurrent(state.groupId, movementGeneration)) {
                                 state.routePending = false;
                                 return true;
                             }
                             if (!search.advance(deadlineNanos)) return false;
                             TacticalPathfinder.Route planned = search.result();
-                            if (state.routeGeneration != routeGeneration) {
+                            if (STATES.get(state.groupId) != state || state.routeGeneration != routeGeneration
+                                    || !MovementGenerations.isCurrent(state.groupId, movementGeneration)) {
                                 state.routePending = false;
                                 return true;
                             }
@@ -842,9 +853,28 @@ public final class NativeFormationController {
     }
 
     /** Front-rank members: the front-most man of each file. Empty when no formation exists. */
+    /**
+     * True for a member standing in the front rank of a Spear Hedge. The front rank is cached
+     * per formation state and refreshed at most every 10 ticks, so per-soldier per-tick callers
+     * cost a map lookup, never a scan of the formation.
+     */
+    public static boolean hedgeFrontRank(UUID groupId, UUID recruitId, long gameTime) {
+        State state = groupId == null || recruitId == null ? null : STATES.get(groupId);
+        if (state == null || state.kind != FormationKind.SPEAR_HEDGE) return false;
+        if (state.frontRankCache == null || gameTime - state.frontRankAt >= 10L || gameTime < state.frontRankAt) {
+            state.frontRankCache = frontRankOf(state);
+            state.frontRankAt = gameTime;
+        }
+        return state.frontRankCache.contains(recruitId);
+    }
+
     public static Set<UUID> frontRank(UUID groupId) {
         State state = groupId == null ? null : STATES.get(groupId);
         if (state == null) return Set.of();
+        return frontRankOf(state);
+    }
+
+    private static Set<UUID> frontRankOf(State state) {
         Map<Long, UUID> front = new HashMap<>();
         Map<Long, Double> depth = new HashMap<>();
         for (Map.Entry<UUID, FormationSlotMath.Offset> entry : state.offsets.entrySet()) {
@@ -882,6 +912,16 @@ public final class NativeFormationController {
             state.rankDepth = FormationIrregularity.step(backs, 1.1D);
             state.fileWidth = FormationIrregularity.step(rights, 1.0D);
         }
+        if (!state.footprintSampled && !state.resolvedMembers.isEmpty()) {
+            // Once per state: the widest body or mount sets the collision footprint.
+            double widest = FormationIrregularity.DEFAULT_FOOTPRINT;
+            for (AbstractRecruitEntity member : state.resolvedMembers) {
+                Entity body = member == null ? null : controlled(member);
+                if (body != null) widest = Math.max(widest, body.getBbWidth());
+            }
+            state.footprint = widest;
+            state.footprintSampled = true;
+        }
         long now = state.disciplineSampledAt;
         if (state.disciplineTick++ % 40 == 0 || now == 0L) {
             double sampled = ee.lastpagans.recruitsrtscamera.battle.BattleMechanicsManager.discipline(state.groupId);
@@ -889,7 +929,8 @@ public final class NativeFormationController {
             state.discipline = now == 0L ? sampled : state.discipline + (sampled - state.discipline) * 0.25D;
             state.disciplineSampledAt = 1L;
         }
-        return FormationIrregularity.apply(offset, recruitId, state.discipline, state.rankDepth, state.fileWidth);
+        return FormationIrregularity.apply(offset, recruitId, state.discipline, state.rankDepth, state.fileWidth,
+                state.footprint, RTSServerConfig.FORMATION_CLEARANCE.get());
     }
 
     private static boolean drive(
@@ -997,13 +1038,13 @@ public final class NativeFormationController {
                             if (!recruit.isAlive() || recruit.isRemoved() || mover.isRemoved()
                                     || RecruitRuntimeRegistry.brain(recruit).authority()
                                     != RecruitRuntimeBrain.MovementAuthority.RTS_FORMATION
-                                    || agent.pathGeneration != pathGeneration) {
+                                    || agent.pathGeneration != pathGeneration || agent.retired) {
                                 agent.pathPending = false;
                                 return true;
                             }
                             if (!search.advance(deadlineNanos)) return false;
                             TacticalPathfinder.Route planned = search.result();
-                            if (agent.pathGeneration != pathGeneration) {
+                            if (agent.pathGeneration != pathGeneration || agent.retired) {
                                 agent.pathPending = false;
                                 return true;
                             }
@@ -1249,6 +1290,17 @@ public final class NativeFormationController {
     }
 
     private static void releaseMembers(MinecraftServer server, State state, boolean stop) {
+        // A replaced or released state's queued path jobs must never write a path or steer again.
+        state.routeGeneration++;
+        RecruitAIScheduler.supersede(RecruitAIScheduler.WorkType.FORMATION_PATH, state.groupId);
+        state.routePending = false;
+        for (Map.Entry<UUID, Agent> entry : state.agents.entrySet()) {
+            Agent agent = entry.getValue();
+            agent.retired = true;
+            if (agent.pathPending) RecruitAIScheduler.supersede(RecruitAIScheduler.WorkType.AGENT_PATH, entry.getKey());
+            agent.pathPending = false;
+            agent.clearPath();
+        }
         if (server == null) return;
         releaseMountControls(state);
         for (UUID id : state.offsets.keySet()) {
@@ -1286,6 +1338,10 @@ public final class NativeFormationController {
                 + state.lastTravelVelocity.z * state.lastTravelVelocity.z > 1.0E-6D;
         state.pendingRouteDistance = 0.0D;
         state.routeGeneration++;
+        if (STATES.get(state.groupId) == state) state.movementGeneration = MovementGenerations.advance(state.groupId);
+        // The old destination's search can never apply; free its slot so the new one starts now.
+        RecruitAIScheduler.supersede(RecruitAIScheduler.WorkType.FORMATION_PATH, state.groupId);
+        state.routePending = false;
         state.route = TacticalPathfinder.Route.EMPTY;
         state.routeGoal = null;
         state.routeIndex = 0;
@@ -1492,6 +1548,8 @@ public final class NativeFormationController {
         boolean dispersed;
         boolean routePending;
         long routeGeneration;
+        /** The regiment's movement generation this state was created for (see MovementGenerations). */
+        long movementGeneration;
         long nextRouteAt;
         long lastRouteSyncAt = Long.MIN_VALUE;
         boolean lastSyncedMoving;
@@ -1503,6 +1561,11 @@ public final class NativeFormationController {
         double cohesionScale = 0.20D;
         double rankDepth = -1.0D;
         double fileWidth = 1.0D;
+        /** Widest body or mount among the members, sampled with the spacing. */
+        double footprint = FormationIrregularity.DEFAULT_FOOTPRINT;
+        Set<UUID> frontRankCache;
+        long frontRankAt;
+        boolean footprintSampled;
         double discipline = 30.0D;
         long disciplineSampledAt;
         long disciplineTick;
@@ -1613,6 +1676,8 @@ public final class NativeFormationController {
 
     private static final class Agent {
         final int steeringPhase;
+        /** Set when the owning formation state is replaced or released. */
+        boolean retired;
         TacticalPathfinder.Route path = TacticalPathfinder.Route.EMPTY;
         Vec3 goal;
         int index;

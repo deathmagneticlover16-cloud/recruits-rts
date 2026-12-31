@@ -20,6 +20,12 @@ public final class EpicKnightsLanceCompat {
                 && lanceClass.isInstance(rider.getMainHandItem().getItem());
     }
 
+    /** The item is Epic Knights' real lance class. */
+    public static boolean isLanceItem(Item item) {
+        resolve();
+        return item != null && lanceClass != null && lanceClass.isInstance(item);
+    }
+
     public static boolean setRaised(LivingEntity rider, boolean raised) {
         resolve();
         if (rider == null || lanceClass == null || setRaised == null) return false;

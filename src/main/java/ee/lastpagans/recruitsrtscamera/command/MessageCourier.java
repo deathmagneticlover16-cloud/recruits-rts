@@ -40,7 +40,7 @@ public final class MessageCourier {
         return new CommunicationMath.Timing(RTSServerConfig.COMMUNICATION_MIN_SECONDS.get(),
                 RTSServerConfig.COMMUNICATION_BLOCKS_PER_SECOND.get(),
                 RTSServerConfig.COMMUNICATION_MAX_SECONDS.get(),
-                RTSServerConfig.REACTION_SCALE.get());
+                1.0D);
     }
 
     /**

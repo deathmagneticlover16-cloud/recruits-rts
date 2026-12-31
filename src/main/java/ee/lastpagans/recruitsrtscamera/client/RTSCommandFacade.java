@@ -354,9 +354,15 @@ public final class RTSCommandFacade {
         // spacing, facing) through cohesion, bracing and charge rules, never from the name.
         if (kind == null) return List.of();
         if (kind == FormationKind.SPEAR_HEDGE) {
-            return List.of("Compact block of 2-4 ranks, spearmen in front",
+            return List.of("Compact block of 2-4 ranks, spearmen in front, 0.75x pace",
+                    "Front-rank men with real shields raise them",
                     "Braces against charges only when halted, facing the enemy and in order",
-                    "Needs most of the regiment armed with spears or pikes");
+                    "Spearmen regiments only, mostly armed with spears");
+        }
+        if (kind == FormationKind.PIKE_BLOCK) {
+            return List.of("Ordered block of 3-6 ranks, pikemen in front",
+                    "Braces against charges only with real pikes, halted, facing the enemy and in order",
+                    "Pikemen regiments only, mostly armed with long pikes");
         }
         return List.of(kind.name().charAt(0) + kind.name().substring(1).toLowerCase().replace('_', ' '),
                 "Shape only: effects come from frontage, depth, spacing and facing");
@@ -459,6 +465,7 @@ public final class RTSCommandFacade {
         if (!any) return null;
         if ((mask & ee.lastpagans.recruitsrtscamera.formation.SpecializedFormationRules.WEDGE) != 0) return FormationKind.CAVALRY_WEDGE;
         if ((mask & ee.lastpagans.recruitsrtscamera.formation.SpecializedFormationRules.SPEAR_HEDGE) != 0) return FormationKind.SPEAR_HEDGE;
+        if ((mask & ee.lastpagans.recruitsrtscamera.formation.SpecializedFormationRules.PIKE_BLOCK) != 0) return FormationKind.PIKE_BLOCK;
         return null;
     }
 

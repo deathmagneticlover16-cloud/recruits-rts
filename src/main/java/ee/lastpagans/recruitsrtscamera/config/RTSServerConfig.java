@@ -12,7 +12,19 @@ public final class RTSServerConfig {
     public static final ForgeConfigSpec.DoubleValue COMMUNICATION_MIN_SECONDS;
     public static final ForgeConfigSpec.DoubleValue COMMUNICATION_BLOCKS_PER_SECOND;
     public static final ForgeConfigSpec.DoubleValue COMMUNICATION_MAX_SECONDS;
-    public static final ForgeConfigSpec.DoubleValue REACTION_SCALE;
+    public static final ForgeConfigSpec.DoubleValue ORDER_LOCAL_RADIUS;
+    public static final ForgeConfigSpec.DoubleValue ORDER_BLOCKS_PER_SECOND;
+    public static final ForgeConfigSpec.DoubleValue ORDER_MAX_DISTANCE_SECONDS;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> ORDER_COORDINATION_ANCHORS;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> ORDER_OFFICER_COORDINATION_ANCHORS;
+    public static final ForgeConfigSpec.DoubleValue ORDER_SIMPLE_FACTOR;
+    public static final ForgeConfigSpec.DoubleValue ORDER_COMPLEX_FACTOR;
+    public static final ForgeConfigSpec.DoubleValue ORDER_MAX_SECONDS;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> SUBTYPE_ITEM_OVERRIDES;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> SUBTYPE_ENTITY_OVERRIDES;
+    public static final ForgeConfigSpec.DoubleValue PIKE_BLOCK_READINESS;
+    public static final ForgeConfigSpec.DoubleValue SPEAR_HEDGE_PACE;
+    public static final ForgeConfigSpec.DoubleValue FORMATION_CLEARANCE;
     public static final ForgeConfigSpec.BooleanValue OFFICER_WITHDRAWAL_ENABLED;
     public static final ForgeConfigSpec.DoubleValue OFFICER_WITHDRAWAL_MORALE_BAND;
     public static final ForgeConfigSpec.IntValue OFFICER_WITHDRAWAL_CONFIRM_SECONDS;
@@ -284,17 +296,52 @@ public final class RTSServerConfig {
         BUILDER.pop();
         BUILDER.push("communication");
         COMMUNICATION_ENABLED = BUILDER
-                .comment("Battlefield orders and officer reports take time to travel between the commander's body and the regiment.",
-                        "false restores immediate execution.")
+                .comment("Battlefield orders and officer reports take time to reach their recipient.",
+                        "false restores immediate execution (orders are still revalidated).")
                 .define("enabled", true);
-        COMMUNICATION_MIN_SECONDS = BUILDER.comment("Minimum transmission time of any order or report.")
+        COMMUNICATION_MIN_SECONDS = BUILDER.comment("Officer reports and critical alerts: minimum travel time.")
                 .defineInRange("minTransmissionSeconds", 0.4D, 0.0D, 3.0D);
-        COMMUNICATION_BLOCKS_PER_SECOND = BUILDER.comment("Distance a message covers per second (from the commander's physical body, never the camera).")
+        COMMUNICATION_BLOCKS_PER_SECOND = BUILDER.comment("Officer reports and critical alerts: distance covered per second (to the commander's physical body).")
                 .defineInRange("blocksPerSecond", 24.0D, 5.0D, 200.0D);
-        COMMUNICATION_MAX_SECONDS = BUILDER.comment("Upper bound of one transmission inside the legitimate command range.")
+        COMMUNICATION_MAX_SECONDS = BUILDER.comment("Officer reports and critical alerts: upper bound of one transmission.")
                 .defineInRange("maxTransmissionSeconds", 11.0D, 1.0D, 30.0D);
-        REACTION_SCALE = BUILDER.comment("Scale of the regiment's reaction time after it received an order (Discipline and officer presence set the base).")
-                .defineInRange("reactionScale", 1.0D, 0.0D, 3.0D);
+        BUILDER.push("orders");
+        ORDER_LOCAL_RADIUS = BUILDER.comment("Orders: distance from the commander's physical body inside which distance adds no delay.")
+                .defineInRange("localRadius", 48.0D, 0.0D, 512.0D);
+        ORDER_BLOCKS_PER_SECOND = BUILDER.comment("Orders: beyond the local radius, extra distance covered per second.")
+                .defineInRange("blocksPerSecond", 40.0D, 5.0D, 400.0D);
+        ORDER_MAX_DISTANCE_SECONDS = BUILDER.comment("Orders: cap of the distance contribution.")
+                .defineInRange("maxDistanceSeconds", 6.0D, 0.0D, 30.0D);
+        ORDER_COORDINATION_ANCHORS = BUILDER.comment(
+                        "Orders: internal coordination time by regiment strength (primary soldiers in the native roster,",
+                        "loaded or not), without an officer. 'men=seconds' anchors, linearly interpolated, extrapolated beyond the last.")
+                .defineList("coordinationAnchors", List.of("1=0.2", "25=0.2", "75=1.2", "150=2.5", "300=5.0", "500=8.0"),
+                        RTSServerConfig::anchor);
+        ORDER_OFFICER_COORDINATION_ANCHORS = BUILDER.comment(
+                        "Orders: the same with an eligible assigned officer present on the field.")
+                .defineList("officerCoordinationAnchors", List.of("1=0.2", "25=0.2", "75=0.8", "150=1.5", "300=3.0", "500=5.0"),
+                        RTSServerConfig::anchor);
+        ORDER_SIMPLE_FACTOR = BUILDER.comment("Orders: coordination factor of simple urgent orders (halt, hold or cease fire).")
+                .defineInRange("simpleOrderFactor", 0.6D, 0.2D, 1.0D);
+        ORDER_COMPLEX_FACTOR = BUILDER.comment("Orders: coordination factor of complex orders (formation change, charge, route).")
+                .defineInRange("complexOrderFactor", 1.15D, 1.0D, 2.0D);
+        ORDER_MAX_SECONDS = BUILDER.comment("Orders: absolute upper bound of one order's delay.")
+                .defineInRange("maxDelaySeconds", 20.0D, 1.0D, 60.0D);
+        BUILDER.pop();
+        BUILDER.pop();
+
+        BUILDER.push("regimentSubtypes");
+        SUBTYPE_ITEM_OVERRIDES = BUILDER.comment(
+                        "Weapon classification overrides by exact registry id: 'namespace:item=class'. Classes: sword, axe, spear,",
+                        "pike, halberd, lance, bow, crossbow, sling, javelin, handgonne, arquebus, musket, rifle, none.",
+                        "Overrides win over the item tags recruits_rts_camera:subtype/<class>, which win over built-in integrations.")
+                .defineList("itemOverrides", List.of(), RTSServerConfig::mapping);
+        SUBTYPE_ENTITY_OVERRIDES = BUILDER.comment(
+                        "Authorized subtype for every recruit of an entity type: 'namespace:entity=subtype' (e.g. a modded knight",
+                        "recruit = knights). Subtype ids: swordsmen, axemen, spearmen, halberdiers, shieldmen, pikemen, archers,",
+                        "crossbowmen, slingers, javelinmen, handgonners, arquebusiers, musketeers, riflemen, knights, lancers,",
+                        "melee_dragoons, other_melee_cavalry, horse_archers, mounted_javelineers, mounted_firearm_troops, artillery, logistics.")
+                .defineList("entityOverrides", List.of(), RTSServerConfig::mapping);
         BUILDER.pop();
 
         BUILDER.push("officerWithdrawal");
@@ -314,9 +361,31 @@ public final class RTSServerConfig {
                 .defineInRange("spearHedgeMajority", 0.70D, 0.50D, 1.00D);
         DISCIPLINE_IRREGULARITY = BUILDER.comment("Low-Discipline regiments stand in visibly irregular ranks (stable per soldier).")
                 .define("disciplineIrregularity", true);
+        FORMATION_CLEARANCE = BUILDER.comment("Minimum free gap between two soldiers' planned positions, beyond their footprints.")
+                .defineInRange("plannedClearance", 0.12D, 0.0D, 1.0D);
+        PIKE_BLOCK_READINESS = BUILDER.comment("Share of a Pikemen regiment's soldiers that must actually carry a long pike to form Pike Block.")
+                .defineInRange("pikeBlockReadiness", 0.70D, 0.30D, 1.00D);
+        SPEAR_HEDGE_PACE = BUILDER.comment("Movement pace of a regiment marching in Spear Hedge, relative to its ordinary pace.")
+                .defineInRange("spearHedgePace", 0.75D, 0.30D, 1.00D);
         BUILDER.pop();
 
         SERVER = BUILDER.build();
+    }
+
+    private static boolean anchor(Object value) {
+        if (!(value instanceof String text)) return false;
+        String[] parts = text.split("=");
+        if (parts.length != 2) return false;
+        try {
+            return Integer.parseInt(parts[0].trim()) >= 0 && Double.parseDouble(parts[1].trim()) >= 0.0D;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static boolean mapping(Object value) {
+        return value instanceof String text && text.indexOf('=') > 0 && text.indexOf(':') > 0
+                && text.indexOf('=') < text.length() - 1;
     }
 
     private RTSServerConfig() {

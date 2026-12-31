@@ -328,37 +328,49 @@ public final class ChargeManager {
     }
 
     /**
-     * Supporting spears beside and behind a braced defender: same regiment, on foot, standing
-     * still and facing the same way, within reach. Three such men are a full hedge's support.
-     * This is pure geometry: a "Spear Hedge" anywhere else on the field gives nothing.
+     * Supporting polearms beside and behind a braced defender: same regiment, on foot, standing
+     * still and facing the same way, within reach. Three spears (a hedge) or four long pikes from
+     * the deeper ranks of a pike block are full support. Pure geometry and real equipment: a
+     * formation name anywhere else on the field gives nothing, and no reach or attack is added.
      */
     static double spearSupport(AbstractRecruitEntity victim, LivingEntity attacker) {
-        if (victim.getGroup() == null || !ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.carriesSpear(victim)) return 0.0D;
+        if (victim.getGroup() == null) return 0.0D;
+        boolean pike = ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.carriesPike(victim);
+        if (!pike && !ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.carriesSpear(victim)) return 0.0D;
+        double reach = pike ? 3.4D : 2.6D;
+        int full = pike ? 4 : 3;
         Vec3 toward = attacker.position().subtract(victim.position()).multiply(1.0D, 0.0D, 1.0D);
         if (toward.lengthSqr() < 1.0E-6D) return 0.0D;
         Vec3 front = toward.normalize();
         int supporters = 0;
-        for (AbstractRecruitEntity other : RecruitSpatialIndex.nearbyGroup(victim, 2.6D)) {
+        for (AbstractRecruitEntity other : RecruitSpatialIndex.nearbyGroup(victim, reach)) {
             if (other == victim || !other.isAlive() || other.getVehicle() != null) continue;
             Vec3 offset = other.position().subtract(victim.position()).multiply(1.0D, 0.0D, 1.0D);
             double ahead = offset.dot(front);
-            if (offset.lengthSqr() > 2.6D * 2.6D || ahead > 0.4D) continue;
-            if (!ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.carriesSpear(other)) continue;
+            if (offset.lengthSqr() > reach * reach || ahead > 0.4D) continue;
+            boolean polearm = pike ? ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.carriesPike(other)
+                    : ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.carriesSpear(other)
+                    || ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.carriesPike(other);
+            if (!polearm) continue;
             double moving = other.getDeltaMovement().horizontalDistance();
             if (moving > 0.08D) continue;
             double yaw = Math.toRadians(other.getYRot());
             if (new Vec3(-Math.sin(yaw), 0.0D, Math.cos(yaw)).dot(front) < 0.5D) continue;
-            if (++supporters >= 3) break;
+            if (++supporters >= full) break;
         }
-        return supporters / 3.0D;
+        return supporters / (double) full;
     }
 
     private static boolean braceEquipment(AbstractRecruitEntity recruit) {
         if (recruit.getOffhandItem().getItem() instanceof ShieldItem) return true;
         ItemStack weapon = TroopEquipmentCompat.equippedCombatWeapon(recruit);
         if (weapon.isEmpty()) return false;
-        String path = BuiltInRegistries.ITEM.getKey(weapon.getItem()).getPath();
-        return path.contains("spear") || path.contains("pike") || path.contains("halberd") || path.contains("lance");
+        ee.lastpagans.recruitsrtscamera.regiment.subtype.WeaponClass kind =
+                ee.lastpagans.recruitsrtscamera.regiment.subtype.WeaponClassifier.classify(weapon).weapon();
+        return kind == ee.lastpagans.recruitsrtscamera.regiment.subtype.WeaponClass.SPEAR
+                || kind == ee.lastpagans.recruitsrtscamera.regiment.subtype.WeaponClass.PIKE
+                || kind == ee.lastpagans.recruitsrtscamera.regiment.subtype.WeaponClass.HALBERD
+                || kind == ee.lastpagans.recruitsrtscamera.regiment.subtype.WeaponClass.LANCE;
     }
 
     private static boolean sideImpact(LivingEntity attacker, LivingEntity victim) {

@@ -1,6 +1,11 @@
-# Formations and Battlefield Command (0.30.0, Update 3)
+# Formations and Battlefield Command (Update 3, revised in 0.31.0 / Update 4)
 
-Network protocol: `rts-camera-172` (client and server must both run 0.30.0).
+Network protocol: `rts-camera-173` (client and server must both run 0.31.0).
+
+> **Update 4 changes in this document:** formation eligibility now depends on the regiment
+> subtype (see [REGIMENT_SUBTYPES.md](REGIMENT_SUBTYPES.md)); new Pike Block; Spear Hedge
+> marches at 0.75x with front-rank shields; irregularity is collision-safe; order delays are
+> proportional to regiment size; a new move always replaces the active one.
 
 ## 1. Specialized formations
 
@@ -10,13 +15,32 @@ the menu button, for the request, again at delivery, and for the snapshot sent t
 (`GroupBattleSnapshot.formationEligibility`, bit 1 = Cavalry Wedge, bit 2 = Spear Hedge). The
 client never guesses: the command bar shows the button only when the server bit is set.
 
-| Formation | Eligible when | Shape |
-|---|---|---|
-| Cavalry Wedge | more than half the regiment mounted | unchanged from earlier versions |
-| Spear Hedge | on-foot spear carriers ≥ `spearHedgeMajority` (default 70%) of the regiment, and at least one full front rank | compact block of 2–4 ranks (≤12 men: 2, ≤60: 3, else 4), spearmen take the front slots |
+Eligibility counts only **primary fighters** (assigned officers and other support roles are
+excluded) and requires the regiment's server-assigned **subtype** plus real equipment.
+Auto, legacy and all other subtypes get no specialized formation.
 
-* A spear is any main-hand item in the tag `recruits_rts_camera:spears`, or whose id contains
-  `spear`, `pike`, `partisan` or `sarissa`. Halberds, glaives, javelins and lances are not spears.
+| Formation | Subtype | Readiness | Shape |
+|---|---|---|---|
+| Cavalry Wedge | Knights, Lancers, Melee Dragoons, Other Melee Cavalry | more than half mounted now | unchanged |
+| Spear Hedge | Spearmen | real spears ≥ `spearHedgeMajority` (70%) and at least one full front rank | compact 2–4 ranks, spearmen in front |
+| Pike Block | Pikemen | real long pikes ≥ `pikeBlockReadiness` (70%) and at least one full front rank | ordered close block of 3–6 ranks (≤24: 3, ≤80: 4, ≤200: 5, else 6), pikemen in front |
+
+* Spears and pikes are recognised by the subtype weapon classifier (config override, item tag
+  `recruits_rts_camera:subtype/spear` / `subtype/pike`, built-in mod support, then whole-token
+  id matching). The old `recruits_rts_camera:spears` tag is still honoured for spears.
+  Halberds, glaives, javelins and lances are neither.
+* **Spear Hedge pace:** a regiment in Spear Hedge moves at `spearHedgePace` (0.75x) of its
+  ordinary pace. The factor is applied once, to the formation-centre step
+  (`RTSMovementBoostManager.formationPaceFactor`), and the same value appears in the modifier
+  row as *Spear Hedge: Mobility −25%*. It does not stack with anything else.
+* **Spear Hedge shields:** members in the hedge's front rank who carry a real shield raise it
+  (ShieldTactics), lowering it only for the moment of a strike. Nobody else is affected.
+* **Pike Block bracing** goes through the same charge framework as the hedge: a defender with a
+  real pike counts pike-carrying neighbours of his regiment within 3.4 blocks, still and facing
+  the same way (4 = full support). No reach or attack bonus, no subtype stat buffs.
+* A remembered specialized formation the regiment no longer qualifies for (older save, changed
+  subtype, pikes lost) falls back to Line (Square for the wedge) instead of being reapplied.
+
 * Dragging a frontage keeps a specialized formation's shape (it only re-positions it).
 * An ineligible request is refused immediately: `[Order refused] Name: Not enough spears`.
 * `FormationKind.SPEAR_HEDGE` is appended after `CAVALRY_WEDGE`; no existing ordinal moved.
@@ -43,7 +67,14 @@ as disordered.
 | 90 | ≈ 0.015 |
 | 95+ | ≈ 0 |
 
-Lateral deviation is 0.55× the depth deviation, scaled by file width. Rank depth and file width
+Lateral deviation is 0.55× the depth deviation, scaled by file width.
+
+**Collision safety (Update 4).** Each axis amplitude is additionally clamped to
+`(spacing − footprint − clearance) / 2`, with the footprint the widest body or mount in the
+formation and `plannedClearance` (0.12 blocks). Neighbours can approach by at most twice the
+amplitude, so adjacent men always keep footprint + clearance and never stand inside each
+other; where the spacing is too tight, the line simply stands straight. Constant work per
+soldier, no neighbour scans; rank refill is untouched. Rank depth and file width
 come from the formation's own slot spacing, so mounted and loose formations scale naturally.
 A Discipline change is re-sampled every 2 s and the ranks re-dress gradually. Column transit,
 vehicles and siege crews (which use their own controllers) are unaffected.
@@ -51,14 +82,30 @@ Toggle: `specializedFormations.disciplineIrregularity`.
 
 ## 3. Order transmission
 
-Every order to a regiment is carried from the regiment (its officer, else the centre of its
-loaded men) to the commander's body, then the regiment reacts:
+Each order to a regiment has two parts:
 
-* transmission = `min(maxTransmissionSeconds, minTransmissionSeconds + distance / blocksPerSecond)`
-  (defaults 0.4 s, 24 blocks/s, cap 11 s; 100 blocks ≈ 4.6 s, 150 blocks ≈ 6.7 s);
-* reaction = `2.4 − 1.9 × Discipline/100` s, ×0.7 with the officer present, +0.5 s if the
-  regiment's cohesion is below 0.4, clamped to 0.25–3.0 s, × `reactionScale`.
-  Discipline 80 with an officer ≈ 0.6 s; Discipline 30 without ≈ 1.8 s.
+* **distance** — zero within `communication.orders.localRadius` (48 blocks) of the commander's
+  body, then `blocksPerSecond` (40), capped at `maxDistanceSeconds` (6 s);
+* **coordination** — proportional to the regiment's authoritative primary strength (the native
+  roster minus support roles, loaded or not), from a piecewise-linear curve:
+
+| Men | without officer | with officer |
+|---|---|---|
+| 25 | 0.2 s | 0.2 s |
+| 75 | 1.2 s | 0.8 s |
+| 150 | 2.5 s | 1.5 s |
+| 300 | 5.0 s | 3.0 s |
+| 500 | 8.0 s | 5.0 s |
+
+The variable part above the 0.2 s floor is scaled by Discipline (×1.15 at 0, ×1.0 at 50,
+×0.85 at 100), by order complexity (simple orders such as Halt / Hold fire ×0.6, formation
+changes, charges and routes ×1.15) and by disorder (×1.15 below 0.4 cohesion). The total is
+capped at `maxDelaySeconds` (20 s). Each regiment of a multi-regiment order is timed
+independently. Orders due in under 0.6 s are not written to the command log or shown with a
+clock. Officer reports keep the Update 3 transmission timing below.
+
+* report transmission = `min(maxTransmissionSeconds, minTransmissionSeconds + distance / blocksPerSecond)`
+  (defaults 0.4 s, 24 blocks/s, cap 11 s).
 
 Rules:
 
@@ -73,6 +120,12 @@ Rules:
   Logout, server stop and a dimension change discard pending orders ("Commander out of contact").
 * Orders that are already invalid when issued (routing, withdrawing) are refused immediately.
 * Selection, camera, UI and internal actions are never delayed.
+* **A delivered move always replaces the active movement (Update 4).** Every accepted movement
+  replacement advances the regiment's movement generation; queued route searches and
+  per-soldier path jobs carry the generation they were started for and are discarded, without
+  writing a route, once it is no longer current (the scheduler frees their slot at once). A
+  refused order (out of range, unloaded destination, routing) changes nothing: the current
+  route and attack are only cancelled after the new order has been validated.
 * Stance changes (aggressive / neutral) go through transmission too; the old direct
   `MessageAggro` path and the Order Relay bridge are gone.
 
@@ -131,8 +184,17 @@ the confirmation clock and the escape origin.
 enabled = true
 minTransmissionSeconds = 0.4   # 0.0–3.0
 blocksPerSecond = 24.0         # 5–200
-maxTransmissionSeconds = 11.0  # 1–30
-reactionScale = 1.0            # 0–3
+maxTransmissionSeconds = 11.0  # 1–30  (officer reports and alerts)
+
+[communication.orders]
+localRadius = 48.0
+blocksPerSecond = 40.0
+maxDistanceSeconds = 6.0
+coordinationAnchors = ["1=0.2", "25=0.2", "75=1.2", "150=2.5", "300=5.0", "500=8.0"]
+officerCoordinationAnchors = ["1=0.2", "25=0.2", "75=0.8", "150=1.5", "300=3.0", "500=5.0"]
+simpleOrderFactor = 0.6
+complexOrderFactor = 1.15
+maxDelaySeconds = 20.0
 
 [officerWithdrawal]
 enabled = true
@@ -143,7 +205,16 @@ minLossFraction = 0.2          # 0.05–0.8
 [specializedFormations]
 spearHedgeMajority = 0.7       # 0.5–1.0
 disciplineIrregularity = true
+plannedClearance = 0.12        # 0–1
+pikeBlockReadiness = 0.7       # 0.3–1.0
+spearHedgePace = 0.75          # 0.3–1.0
+
+[regimentSubtypes]
+itemOverrides = []             # "namespace:item=pike"
+entityOverrides = []           # "namespace:entity=archers"
 ```
+
+`reactionScale` was removed in 0.31.0 (replaced by the size curve).
 
 Removed client options: `advisorVoices`, `advisorSubtitles`.
 

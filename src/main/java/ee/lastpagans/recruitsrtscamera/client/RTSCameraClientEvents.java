@@ -118,6 +118,7 @@ public final class RTSCameraClientEvents {
         OfficerReportOverlay.reset();
         CommandFeedOverlay.reset();
         ClientPendingOrders.reset();
+        ClientGroupSubtypes.reset();
         CavalryRumbleClient.reset();
         CavalryCameraShakeClient.reset();
         CinematicFieldCamera.reset();

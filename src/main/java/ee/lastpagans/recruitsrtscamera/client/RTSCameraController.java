@@ -1911,6 +1911,16 @@ public final class RTSCameraController {
             hoveredGround = null;
             return;
         }
+        if (RTSCommandFacade.active() && MC.screen == null && CommanderOverlay.isMouseOver()) {
+            // HUD regions (command bar, cards, banners, menus, stats panel) take hit priority:
+            // nothing in the world behind them is hovered, highlighted or targeted.
+            hoveredRecruit = null;
+            hoveredFriendlyGroupId = null;
+            hoveredTarget = null;
+            hoveredAuraEntity = null;
+            hoveredGround = null;
+            return;
+        }
         hoveredRecruit = raycastRecruit(cursorX, cursorY);
         hoveredFriendlyGroupId = hoveredRecruit == null
                 ? markerGroupAtCursor(cursorX, cursorY)
@@ -2599,7 +2609,7 @@ public final class RTSCameraController {
         int textX = panelX + 9;
         int textWidth = panelWidth - 16;
         int y = panelY + 7;
-        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.30.0-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
+        drawHudLine(graphics, "RECRUITS: RTS CAMERA · 0.31.0-server.1 · DEBUG COMMAND MENU", textX, y, textWidth, 0xFFFFD98A);
         y += lineHeight;
         drawHudLine(graphics,
                 (commandCursor ? "COMMAND" : "CAMERA LOOK") + " · " + SELECTED_GROUPS.size()

@@ -3,7 +3,7 @@
   "minVersion": "0.8",
   "package": "ee.lastpagans.recruitsrtscamera.mixin",
   "compatibilityLevel": "JAVA_17",
-  "mixins": ["MobGoalAccess", "RecruitRoutingMixin", "RecruitDeathMoraleMixin", "RecruitMoraleAuthorityMixin", "RecruitEatGoalMixin", "RecruitDeathPoofMixin", "BoomstickSmokeMixin", "RecruitLevelBuffMixin", "RecruitShieldMixin", "RecruitDeathSoundMixin", "RecruitGoalGateMixin", "HorsemanGoalGateMixin", "NomadGoalGateMixin", "FormationUtilsMixin", "NativeOrderFormationReleaseMixin", "NativeFaceCommandMixin", "RTSMountEntityPushMixin", "BowVolleyMixin", "CrossbowVolleyMixin", "NomadVolleyMixin", "RangedJavelinEquipmentMixin", "TrottingArmoredWagonMixin", "TrottingWagonRecruitDriverMixin", "TrottingVehicleInvoker", "ServerLevelObserverMixin"],
+  "mixins": ["MobGoalAccess", "RecruitRoutingMixin", "RecruitDeathMoraleMixin", "RecruitMoraleAuthorityMixin", "RecruitEatGoalMixin", "RecruitDeathPoofMixin", "BoomstickSmokeMixin", "RecruitLevelBuffMixin", "RecruitShieldMixin", "RecruitDeathSoundMixin", "RecruitGoalGateMixin", "HorsemanGoalGateMixin", "NomadGoalGateMixin", "FormationUtilsMixin", "NativeOrderFormationReleaseMixin", "NativeFaceCommandMixin", "RTSMountEntityPushMixin", "BowVolleyMixin", "CrossbowVolleyMixin", "NomadVolleyMixin", "RangedJavelinEquipmentMixin", "TrottingArmoredWagonMixin", "TrottingWagonRecruitDriverMixin", "TrottingVehicleInvoker", "ServerLevelObserverMixin", "RecruitsGroupsManagerMixin", "MessageGroupSubtypeMixin", "MessageAssignNearbySubtypeMixin", "MessageUpdateGroupSubtypeMixin", "RecruitHireSubtypeMixin"],
   "client": [
     "CameraAccess",
     "CinematicCameraMixin",
@@ -15,7 +15,9 @@
     "KeyboardHandlerMixin",
     "EntityTeamColorMixin",
     "MinecraftSelectionGlowMixin",
-    "LivingWindGainMixin"
+    "LivingWindGainMixin",
+    "EditOrAddGroupScreenMixin",
+    "ScreenChildrenAccess"
   ],
   "injectors": {
     "defaultRequire": 1

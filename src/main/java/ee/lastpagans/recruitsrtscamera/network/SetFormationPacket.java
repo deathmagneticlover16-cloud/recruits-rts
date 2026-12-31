@@ -76,7 +76,7 @@ public record SetFormationPacket(List<UUID> groupIds, FormationKind kind) {
             UUID groupId = entry.getKey();
             List<AbstractRecruitEntity> allRecruits = entry.getValue();
             // The same server rule as the menu and the request, checked again on delivery.
-            String refusal = ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.refusal(packet.kind, allRecruits);
+            String refusal = ee.lastpagans.recruitsrtscamera.formation.SpecializedFormations.refusal(packet.kind, sender.serverLevel(), groupId, allRecruits);
             if (refusal != null) {
                 sender.displayClientMessage(Component.literal(refusal), true);
                 continue;

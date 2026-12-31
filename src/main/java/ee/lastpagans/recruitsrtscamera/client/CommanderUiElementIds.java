@@ -42,6 +42,7 @@ public final class CommanderUiElementIds {
     public static final String COMMAND_BODYGUARD_FOLLOW = "command.bodyguard_follow";
     public static final String COMMAND_CAVALRY_WEDGE = "command.cavalry_wedge";
     public static final String COMMAND_SPEAR_HEDGE = "command.spear_hedge";
+    public static final String COMMAND_PIKE_BLOCK = "command.pike_block";
     public static final String SETTINGS_BUTTON = "settings.button";
     public static final String SETTINGS_PANEL = "settings.panel";
     public static final String SETTINGS_UNIT_STATISTICS = "settings.unit_statistics";

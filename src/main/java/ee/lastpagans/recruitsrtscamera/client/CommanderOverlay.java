@@ -355,10 +355,27 @@ public final class CommanderOverlay {
         return true;
     }
 
+    /** The stats panel drawn last frame (HUD hit region; null when hidden). */
+    private static Bounds lastStatsPanel;
+    private static UUID lastStatsFocus;
+
+    /**
+     * The single regiment the stats panel, its tooltips and the inspection overlays describe.
+     * Locked to the selection; world hover never changes it (see {@link StatsFocus}).
+     */
+    public static UUID statsFocusGroup() {
+        java.util.Set<UUID> selected = RTSCameraController.commanderSelectedGroups();
+        UUID focus = StatsFocus.resolve(selected, RTSCameraController.commanderMostRecentSelectedGroup(),
+                lastStatsFocus, selected.isEmpty() ? hoveredFriendlyGroupId() : null);
+        lastStatsFocus = focus;
+        return focus;
+    }
+
     public static boolean isMouseOver() {
         Layout layout = currentLayout();
         int x = guiMouseX();
         int y = guiMouseY();
+        if (lastStatsPanel != null && lastStatsPanel.contains(x, y)) return true;
         if (layout.contains(x, y) || (formationMenuOpen && formationPopupBounds(layout).contains(x, y))
                 || (selectionMenuOpen && selectionPopupBounds(layout).contains(x, y))
                 || settingsButtonBounds().contains(x, y)
@@ -602,10 +619,9 @@ public final class CommanderOverlay {
             GuiGraphics graphics,
             List<RTSCommandFacade.UnitCardView> groups
     ) {
+        lastStatsPanel = null;
         if (!unitStatisticsVisible()) return;
-        UUID hoveredGroup = hoveredFriendlyGroupId();
-        if (hoveredGroup == null) hoveredGroup = RTSCameraController.commanderHoveredFriendlyGroup();
-        if (hoveredGroup == null) hoveredGroup = RTSCameraController.commanderMostRecentSelectedGroup();
+        UUID hoveredGroup = statsFocusGroup();
         if (hoveredGroup == null) return;
 
         RTSCommandFacade.UnitCardView hovered = null;
@@ -633,6 +649,7 @@ public final class CommanderOverlay {
         int bottomLimit = virtualGuiHeight() - PANEL_HEIGHT - 8;
         int y = Math.max(6, Math.min(preferredY, bottomLimit - panelHeight));
         Bounds panel = new Bounds(x, y, x + HOVER_STATS_WIDTH, y + panelHeight);
+        lastStatsPanel = panel;
 
         CommanderUiRegistry.record(CommanderUiElementIds.HOVER_STATS_PANEL, hovered.groupId(),
                 panel.x1(), panel.y1(), panel.width(), panel.height(), Float.NaN);
@@ -1435,6 +1452,7 @@ public final class CommanderOverlay {
         recordUi(CommanderUiElementIds.COMMAND_BODYGUARD, layout.bodyguardButton());
         recordUi(CommanderUiElementIds.COMMAND_BODYGUARD_FOLLOW, layout.bodyguardFollowButton());
         if (cavalryMajority) recordUi(special == FormationKind.SPEAR_HEDGE ? CommanderUiElementIds.COMMAND_SPEAR_HEDGE
+                : special == FormationKind.PIKE_BLOCK ? CommanderUiElementIds.COMMAND_PIKE_BLOCK
                 : CommanderUiElementIds.COMMAND_CAVALRY_WEDGE, layout.cavalryWedgeButton());
 
         renderTextCommandButton(graphics, layout.paceButton(), running ? "<<" : "<", hasSelection, running);
@@ -1500,7 +1518,10 @@ public final class CommanderOverlay {
         } else if (cavalryMajority && layout.cavalryWedgeButton().contains(mx, my)) {
             if (special == FormationKind.SPEAR_HEDGE) {
                 renderCommandTooltip(graphics, "Spear Hedge",
-                        "Compact 2-4 rank spear block. Braces only when halted, facing the enemy and in order.");
+                        "Compact 2-4 rank spear block at 0.75x pace; front-rank shields up. Braces only when halted, facing the enemy and in order.");
+            } else if (special == FormationKind.PIKE_BLOCK) {
+                renderCommandTooltip(graphics, "Pike Block",
+                        "Ordered 3-6 rank pike block, pikes in front. Braces only with real pikes, halted, facing the enemy and in order.");
             } else {
                 renderCommandTooltip(graphics, "Cavalry Wedge",
                         "A cavalry-only wedge that builds speed while it keeps moving.");

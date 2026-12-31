@@ -29,7 +29,19 @@ public final class ShieldTactics {
     public static boolean controls(AbstractRecruitEntity recruit) {
         return !recruit.level().isClientSide && !RoutedGroupManager.isRouting(recruit)
                 && (TacticalCombatManager.settings(recruit).shield() != TacticalSettings.ShieldMode.NATIVE
-                || ProjectileAwarenessManager.isUnderFire(recruit));
+                || ProjectileAwarenessManager.isUnderFire(recruit) || hedgeShieldWall(recruit));
+    }
+
+    /**
+     * Spear Hedge front-rank request: only members of a regiment actually in Spear Hedge who
+     * stand in its front rank and carry a real shield. Nobody else is affected; leaving the
+     * formation or the front rank ends the request on the next check.
+     */
+    public static boolean hedgeShieldWall(AbstractRecruitEntity recruit) {
+        if (recruit == null || recruit.getVehicle() != null || !hasActualShield(recruit)) return false;
+        java.util.UUID group = recruit.getGroup();
+        return group != null && ee.lastpagans.recruitsrtscamera.formation.NativeFormationController.hedgeFrontRank(
+                group, recruit.getUUID(), recruit.level().getGameTime());
     }
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void tick(LivingEvent.LivingTickEvent event) {
@@ -50,7 +62,10 @@ public final class ShieldTactics {
         LivingEntity target = recruit.getTarget();
         boolean front = target != null && target.isAlive() && recruit.distanceToSqr(target) < 36
                 && (recruit.attackCooldown > 6 || target.swinging);
-        boolean raise = threat != null || up || front;
+        // Hedge front rank keeps shields up, lowering them only for the moment of a strike.
+        boolean hedge = hedgeShieldWall(recruit)
+                && !(target != null && target.isAlive() && recruit.distanceToSqr(target) < 9 && recruit.attackCooldown <= 6);
+        boolean raise = threat != null || up || front || hedge;
         // Leave food, potions, bows, and throw animations in charge of their own item use.
         if (recruit.isUsingItem() && recruit.getUsedItemHand() != InteractionHand.OFF_HAND) raise = false;
         if (!raise) { release(recruit); return; }

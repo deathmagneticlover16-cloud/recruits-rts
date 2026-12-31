@@ -57,6 +57,8 @@ public final class OrderTransmission {
     /** Hard bound of undelivered intents per commander (256 groups × a few channels). */
     public static final int MAX_PENDING_PER_PLAYER = 768;
     private static final int RESYNC_INTERVAL = 20;
+    /** Orders faster than this are near-instant: no transient log line, no card clock. */
+    static final int QUIET_TICKS = 12;
 
     private static final Map<UUID, Map<UUID, EnumMap<OrderChannel, Pending>>> PENDING = new HashMap<>();
     private static final Map<Long, Command> COMMANDS = new LinkedHashMap<>();
@@ -99,6 +101,7 @@ public final class OrderTransmission {
         int cancelled;
         String lastReason;
         String lastName;
+        boolean quiet;
 
         Command(long id, UUID sender, String subject, String label, int total) {
             this.id = id;
@@ -168,23 +171,60 @@ public final class OrderTransmission {
         Command command = new Command(commandId, sender.getUUID(), subject, label, fresh.size());
         COMMANDS.put(commandId, command);
         trimCommands();
-        CommunicationMath.Timing timing = MessageCourier.timing();
+        CommunicationMath.OrderTiming timing = orderTiming();
+        int longest = 0;
         for (GroupIntent intent : fresh) {
             EnumMap<OrderChannel, Pending> channels = mine.computeIfAbsent(intent.groupId(), id -> new EnumMap<>(OrderChannel.class));
             Pending old = channels.remove(intent.channel());
             if (old != null) resolve(sender, old, Outcome.SUPERSEDED, null);
+            // Distance from the commander's physical body (never the camera) to the recipient.
             Vec3 at = GroupLookup.representative(level, intent.groupId(), sender.getUUID());
             double distance = at == null ? 0.0D : at.distanceTo(sender.position());
-            int transmission = CommunicationMath.transmissionTicks(distance, timing);
+            int strength = ee.lastpagans.recruitsrtscamera.regiment.subtype.RegimentSubtypes.primaryStrength(level, intent.groupId());
             boolean officer = OfficerService.commandPresent(intent.groupId());
             boolean disorganized = BattleMechanicsManager.cohesion(intent.groupId()) < 0.4D;
-            int reaction = CommunicationMath.reactionTicks(BattleMechanicsManager.discipline(intent.groupId()),
-                    officer, disorganized, timing);
-            long received = now + Math.max(1, transmission);
-            channels.put(intent.channel(), new Pending(intent, commandId, now, received, received + reaction, ++sequence, level));
+            CommunicationMath.OrderDelay delay = CommunicationMath.orderDelay(distance, strength, officer,
+                    BattleMechanicsManager.discipline(intent.groupId()), disorganized, complexity(intent), timing);
+            longest = Math.max(longest, delay.dueTicks());
+            // The schedule is frozen at acceptance; it is never recomputed while pending.
+            channels.put(intent.channel(), new Pending(intent, commandId, now, now + delay.receivedTicks(),
+                    now + delay.dueTicks(), ++sequence, level));
         }
-        feed(sender, commandId, CommandFeedPacket.PENDING, "[Order sent] " + subject + ": " + label, false);
+        command.quiet = longest < QUIET_TICKS;
+        // Near-instant orders do not clutter the log with a transient "sent" line.
+        if (!command.quiet) feed(sender, commandId, CommandFeedPacket.PENDING, "[Order sent] " + subject + ": " + label, false);
         DIRTY.add(sender.getUUID());
+    }
+
+    static CommunicationMath.OrderTiming orderTiming() {
+        CommunicationMath.OrderTiming d = CommunicationMath.OrderTiming.DEFAULT;
+        try {
+            return new CommunicationMath.OrderTiming(
+                    RTSServerConfig.ORDER_LOCAL_RADIUS.get(), RTSServerConfig.ORDER_BLOCKS_PER_SECOND.get(),
+                    RTSServerConfig.ORDER_MAX_DISTANCE_SECONDS.get(),
+                    CommunicationMath.Curve.parse(RTSServerConfig.ORDER_COORDINATION_ANCHORS.get(), d.coordination()),
+                    CommunicationMath.Curve.parse(RTSServerConfig.ORDER_OFFICER_COORDINATION_ANCHORS.get(), d.officerCoordination()),
+                    RTSServerConfig.ORDER_SIMPLE_FACTOR.get(), RTSServerConfig.ORDER_COMPLEX_FACTOR.get(),
+                    RTSServerConfig.ORDER_MAX_SECONDS.get());
+        } catch (IllegalStateException notLoaded) {
+            return d;
+        }
+    }
+
+    /** Simple urgent orders pass faster than coordinated manoeuvres. */
+    static CommunicationMath.Complexity complexity(GroupIntent intent) {
+        String label = intent.label() == null ? "" : intent.label().toLowerCase(java.util.Locale.ROOT);
+        if (intent.channel() == OrderChannel.FIRE && (label.contains("hold") || label.contains("cease"))) {
+            return CommunicationMath.Complexity.SIMPLE;
+        }
+        if (intent.channel() == OrderChannel.MOVEMENT && intent.order() == RegimentOrders.Order.HOLD) {
+            return CommunicationMath.Complexity.SIMPLE;
+        }
+        if (intent.channel() == OrderChannel.FORMATION) return CommunicationMath.Complexity.COMPLEX;
+        RegimentOrders.Order order = intent.order();
+        if (order == RegimentOrders.Order.CHARGE || order == RegimentOrders.Order.ENGAGE) return CommunicationMath.Complexity.COMPLEX;
+        if (label.startsWith("route") || label.startsWith("deploy")) return CommunicationMath.Complexity.COMPLEX;
+        return CommunicationMath.Complexity.NORMAL;
     }
 
     /** Cancel everything pending for a regiment that began to rout or withdraw. */
@@ -365,7 +405,9 @@ public final class OrderTransmission {
                 for (Pending p : group.getValue().values()) {
                     long now = p.level.getGameTime();
                     boolean received = p.received || now >= p.receivedTick;
-                    int remaining = (int) Math.max(0L, (received ? p.dueTick : p.receivedTick) - now);
+                    if (p.dueTick - p.issuedTick < QUIET_TICKS) continue;
+                    // The authoritative time until the regiment begins to carry the order out.
+                    int remaining = (int) Math.max(0L, p.dueTick - now);
                     GroupIntent.Preview preview = p.intent.preview();
                     entries.add(new PendingOrdersSyncPacket.Entry(group.getKey(), p.intent.channel().ordinal(),
                             p.intent.label(), received ? PendingOrdersSyncPacket.PREPARING : PendingOrdersSyncPacket.IN_TRANSIT,

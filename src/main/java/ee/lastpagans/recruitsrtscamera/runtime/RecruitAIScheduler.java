@@ -24,6 +24,7 @@ public final class RecruitAIScheduler {
 
     private static final Map<Priority, ArrayDeque<Work>> QUEUES = new EnumMap<>(Priority.class);
     private static final Set<Key> PENDING = new HashSet<>();
+    private static final java.util.Map<Key, Work> ACTIVE = new java.util.HashMap<>();
 
     static {
         for (Priority priority : Priority.values()) QUEUES.put(priority, new ArrayDeque<>());
@@ -50,8 +51,30 @@ public final class RecruitAIScheduler {
         if (priority == null || type == null || identity == null || task == null) return false;
         Key key = new Key(type, identity);
         if (!PENDING.add(key)) return false;
-        QUEUES.get(priority).addLast(new Work(key, task));
+        Work work = new Work(key, task);
+        ACTIVE.put(key, work);
+        QUEUES.get(priority).addLast(work);
         return true;
+    }
+
+    /**
+     * Retire queued work for this key at once (it will never run another slice), so a newer job
+     * for the same identity can be submitted immediately. Used when a movement order replaces
+     * the one a route search was started for. O(1); the dead entry is dropped when dequeued.
+     */
+    public static void supersede(WorkType type, Object identity) {
+        if (type == null || identity == null) return;
+        Key key = new Key(type, identity);
+        Work work = ACTIVE.remove(key);
+        if (work != null) work.cancelled = true;
+        PENDING.remove(key);
+    }
+
+    private static void finished(Work work) {
+        if (ACTIVE.get(work.key) == work) {
+            ACTIVE.remove(work.key);
+            PENDING.remove(work.key);
+        }
     }
 
     public static int queued() {
@@ -82,6 +105,7 @@ public final class RecruitAIScheduler {
             int checked = queue.size();
             while (checked-- > 0 && !queue.isEmpty()) {
                 Work work = queue.removeFirst();
+                if (work.cancelled) continue;
                 int remaining = budgets.getOrDefault(work.key.type, 0);
                 if (priority != Priority.CRITICAL && remaining <= 0) {
                     queue.addLast(work);
@@ -102,12 +126,12 @@ public final class RecruitAIScheduler {
                             ? Math.min(globalDeadline, now + TASK_SLICE_NANOS)
                             : now + 20_000_000L;
                     if (work.task.runSlice(sliceDeadline)) {
-                        PENDING.remove(work.key);
+                        finished(work);
                     } else {
                         queue.addLast(work);
                     }
                 } catch (RuntimeException exception) {
-                    PENDING.remove(work.key);
+                    finished(work);
                     RecruitsRTSCameraMod.LOGGER.error("Scheduled recruit work {} failed", work.key, exception);
                 }
             }
@@ -125,7 +149,7 @@ public final class RecruitAIScheduler {
     private static EnumMap<WorkType, Integer> backlogByType() {
         EnumMap<WorkType, Integer> counts = new EnumMap<>(WorkType.class);
         for (ArrayDeque<Work> queue : QUEUES.values()) {
-            for (Work work : queue) counts.merge(work.key.type, 1, Integer::sum);
+            for (Work work : queue) if (!work.cancelled) counts.merge(work.key.type, 1, Integer::sum);
         }
         return counts;
     }
@@ -134,6 +158,7 @@ public final class RecruitAIScheduler {
     public static void onStop(ServerStoppedEvent event) {
         QUEUES.values().forEach(ArrayDeque::clear);
         PENDING.clear();
+        ACTIVE.clear();
     }
 
     private record Key(WorkType type, Object identity) {}
@@ -142,5 +167,14 @@ public final class RecruitAIScheduler {
         boolean runSlice(long deadlineNanos);
     }
 
-    private record Work(Key key, IncrementalTask task) {}
+    private static final class Work {
+        final Key key;
+        final IncrementalTask task;
+        boolean cancelled;
+
+        Work(Key key, IncrementalTask task) {
+            this.key = key;
+            this.task = task;
+        }
+    }
 }

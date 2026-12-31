@@ -23,7 +23,12 @@ public enum FormationKind {
      * Compact 2–4 rank block of spearmen. Appended after the wedge so no saved ordinal shifts.
      * Bracing is not granted by the name: it comes from the real geometry it produces.
      */
-    SPEAR_HEDGE;
+    SPEAR_HEDGE,
+    /**
+     * Pikemen's ordered close block: controlled frontage, 3–6 ranks, pikes forward. Appended
+     * (no ordinal shift). Bracing comes from geometry and real pikes, never from the name.
+     */
+    PIKE_BLOCK;
 
     private static final FormationKind[] VALUES = values();
 
@@ -39,7 +44,7 @@ public enum FormationKind {
      * own Commander buttons, and keep their shape when moved by a frontage drag.
      */
     public boolean specialized() {
-        return this == CAVALRY_WEDGE || this == SPEAR_HEDGE;
+        return this == CAVALRY_WEDGE || this == SPEAR_HEDGE || this == PIKE_BLOCK;
     }
 
     /** Ordinary shape whose icon a specialized formation borrows. */
@@ -47,6 +52,7 @@ public enum FormationKind {
         return switch (this) {
             case CAVALRY_WEDGE -> TRIANGLE;
             case SPEAR_HEDGE -> LINE;
+            case PIKE_BLOCK -> SQUARE;
             default -> this;
         };
     }

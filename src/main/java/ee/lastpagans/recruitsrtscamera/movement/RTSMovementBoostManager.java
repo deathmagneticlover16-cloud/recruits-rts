@@ -848,7 +848,8 @@ public final class RTSMovementBoostManager {
         double wedgeAcceleration = cavalryWedge
                 ? 1.0D + 0.25D * Math.min(1.0D, state.movingTicks / (20.0D * 12.0D))
                 : 1.0D;
-        double targetStep = Math.max(0.035D, step * state.externalSpeedScale * wedgeAcceleration);
+        double targetStep = Math.max(0.035D, step * state.externalSpeedScale * wedgeAcceleration
+                * formationPaceFactor(groupId));
         if (!Double.isFinite(state.currentStep)) state.currentStep = targetStep;
         else {
             double difference = targetStep - state.currentStep;
@@ -856,6 +857,18 @@ public final class RTSMovementBoostManager {
                     Math.min(GROUP_ACCELERATION_PER_TICK, difference));
         }
         return state.currentStep;
+    }
+
+    /** The authoritative formation pace factor (Spear Hedge 0.75x); see SpecializedFormationRules.paceFactor. */
+    public static double formationPaceFactor(UUID groupId) {
+        double hedgePace;
+        try {
+            hedgePace = RTSServerConfig.SPEAR_HEDGE_PACE.get();
+        } catch (IllegalStateException notLoaded) {
+            hedgePace = 0.75D;
+        }
+        return ee.lastpagans.recruitsrtscamera.formation.SpecializedFormationRules.paceFactor(
+                FormationRuntime.currentShape(groupId), hedgePace);
     }
 
     public static boolean isSlowMarchActive(UUID groupId) {

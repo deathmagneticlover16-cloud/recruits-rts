@@ -61,7 +61,8 @@ public final class FormationService {
                 && FormationRuntime.retargetFormation(groupId, destination)) return true;
 
         RTSFormationSavedData.GroupState memory = state(level, groupId);
-        FormationKind kind = memory != null ? memory.active() : activeKind(level, groupId);
+        FormationKind kind = eligibleOrFallback(level, groupId, recruits,
+                memory != null ? memory.active() : activeKind(level, groupId));
         double spacing = memory != null ? memory.spacing() : 1.0D;
         int ranks = memory != null ? memory.ranks() : 0;
         float facingYaw = memory != null && Float.isFinite(memory.facingYaw())
@@ -71,6 +72,24 @@ public final class FormationService {
                 groupId, destination, kind, facingYaw, spacing, ranks
         );
         return FormationRuntime.executePlan(sender, recruits, plan);
+    }
+
+    /**
+     * A remembered specialized formation the regiment no longer qualifies for (an older save,
+     * a changed subtype, pikes lost) falls back to its ordinary shape instead of being reapplied.
+     */
+    public static FormationKind eligibleOrFallback(ServerLevel level, UUID groupId, List<AbstractRecruitEntity> recruits,
+                                                   FormationKind kind) {
+        if (kind == null || !kind.specialized()) return kind;
+        if (SpecializedFormations.refusal(kind, level, groupId, recruits) == null) return kind;
+        FormationKind fallback = kind == FormationKind.CAVALRY_WEDGE ? FormationKind.SQUARE : FormationKind.LINE;
+        RTSFormationSavedData.GroupState previous = state(level, groupId);
+        if (previous != null) {
+            RTSFormationSavedData.get(level).put(groupId, new RTSFormationSavedData.GroupState(previous.mode(),
+                    previous.preferred() == kind ? fallback : previous.preferred(), fallback,
+                    previous.spacing(), 0, previous.facingYaw(), previous.slots(), previous.customRanks()));
+        }
+        return fallback;
     }
 
     public static boolean move(
@@ -98,7 +117,8 @@ public final class FormationService {
         ServerLevel level = sender.serverLevel();
         FormationKind preferred = preferred(level, groupId);
         RTSFormationSavedData.GroupState previous = state(level, groupId);
-        FormationKind active = previous != null ? previous.active() : activeKind(level, groupId);
+        FormationKind active = eligibleOrFallback(level, groupId, recruits,
+                previous != null ? previous.active() : activeKind(level, groupId));
         if (active != null && active.specialized()) {
             // A frontage stroke supplies a new centre and facing for a specialized formation. Its length must
             // never turn the wedge into a line or rewrite the wedge's ranks/spacing.

@@ -78,7 +78,20 @@ public final class RegimentModifierService {
         @Override public ActiveModifier evaluate(Context context) { return null; }
     };
 
-    private static final List<Source> SOURCES = List.of(OFFICER_PRESENCE, STANDARD_BEARER, FIELD_MARSHAL_PRESENCE);
+    /** The Spear Hedge pace factor exactly as RTSMovementBoostManager applies it. */
+    static final Source SPEAR_HEDGE_PACE = new Source() {
+        @Override public ModifierDefinition definition() { return ModifierCatalog.SPEAR_HEDGE_PACE; }
+
+        @Override public ActiveModifier evaluate(Context context) {
+            double factor = ee.lastpagans.recruitsrtscamera.movement.RTSMovementBoostManager.formationPaceFactor(context.groupId());
+            if (factor >= 0.999D) return null;
+            return ActiveModifier.whole(definition().id(),
+                    List.of(ModifierEffect.percent(ModifierStat.MOBILITY, (factor - 1.0D) * 100.0D, false)));
+        }
+    };
+
+    private static final List<Source> SOURCES = List.of(OFFICER_PRESENCE, STANDARD_BEARER, FIELD_MARSHAL_PRESENCE,
+            SPEAR_HEDGE_PACE);
 
     private RegimentModifierService() { }
 

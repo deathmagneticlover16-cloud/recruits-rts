@@ -6,6 +6,7 @@ import ee.lastpagans.recruitsrtscamera.formation.SpecializedFormationRules;
 import ee.lastpagans.recruitsrtscamera.regiment.ChargeImpact;
 import ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules;
 import ee.lastpagans.recruitsrtscamera.regiment.OfficerWithdrawalRules.Check;
+import ee.lastpagans.recruitsrtscamera.regiment.subtype.RegimentSubtype;
 
 import java.util.HashSet;
 import java.util.List;
@@ -18,7 +19,10 @@ public final class BattlefieldCommandSelfTest {
 
     public static void main(String[] args) {
         transmission();
-        reaction();
+        orderDelay();
+        pikeBlock();
+        hedgePace();
+        collisionSafeIrregularity();
         specializedEligibility();
         spearHedgeGeometry();
         formationKinds();
@@ -47,38 +51,68 @@ public final class BattlefieldCommandSelfTest {
         }
     }
 
-    private static void reaction() {
-        CommunicationMath.Timing t = CommunicationMath.Timing.DEFAULT;
-        double drilled = CommunicationMath.reactionSeconds(80.0D, true, false, t);
-        double elite = CommunicationMath.reactionSeconds(95.0D, true, false, t);
-        double levy = CommunicationMath.reactionSeconds(30.0D, false, false, t);
-        double rabble = CommunicationMath.reactionSeconds(10.0D, false, true, t);
-        check(drilled >= 0.25D && drilled <= 0.75D, "disciplined regiment with an officer reacts in 0.25-0.75 s: " + drilled);
-        check(elite >= 0.25D && elite <= 0.75D, "elite reaction within bounds: " + elite);
-        check(levy >= 1.0D && levy <= 2.5D, "poor regiment reacts in 1-2.5 s: " + levy);
-        check(rabble <= CommunicationMath.MAX_REACTION_SECONDS, "reaction is bounded: " + rabble);
-        check(CommunicationMath.reactionSeconds(60.0D, true, false, t) < CommunicationMath.reactionSeconds(60.0D, false, false, t),
-                "an officer shortens reaction");
-        check(CommunicationMath.reactionSeconds(Double.NaN, false, false, t) <= CommunicationMath.MAX_REACTION_SECONDS,
-                "non-finite discipline is safe");
+    /** Update 4: size-proportional order delays (Update 3 reaction checks replaced). */
+    private static void orderDelay() {
+        CommunicationMath.OrderTiming t = CommunicationMath.OrderTiming.DEFAULT;
+        CommunicationMath.Complexity n = CommunicationMath.Complexity.NORMAL;
+        double[][] targets = {{25, 0.2, 0.2}, {75, 1.2, 0.8}, {150, 2.5, 1.5}, {300, 5.0, 3.0}, {500, 8.0, 5.0}};
+        for (double[] row : targets) {
+            int men = (int) row[0];
+            double plain = CommunicationMath.coordinationSeconds(men, false, 50.0D, false, n, t);
+            double officer = CommunicationMath.coordinationSeconds(men, true, 50.0D, false, n, t);
+            check(Math.abs(plain - row[1]) < 0.16D, men + " men take about " + row[1] + " s: " + plain);
+            check(Math.abs(officer - row[2]) < 0.11D, men + " men with an officer take about " + row[2] + " s: " + officer);
+            check(officer <= plain + 1.0E-9D, "an officer never slows an order");
+        }
+        double s74 = CommunicationMath.coordinationSeconds(74, false, 50.0D, false, n, t);
+        double s75 = CommunicationMath.coordinationSeconds(75, false, 50.0D, false, n, t);
+        double s76 = CommunicationMath.coordinationSeconds(76, false, 50.0D, false, n, t);
+        check(s74 < s75 && s75 < s76 && s76 - s74 < 0.1D, "no jump around an anchor: " + s74 + " " + s75 + " " + s76);
+        double previous = CommunicationMath.coordinationSeconds(1, false, 50.0D, false, n, t);
+        for (int men = 1; men <= 800; men++) {
+            double s = CommunicationMath.coordinationSeconds(men, false, 50.0D, false, n, t);
+            check(s + 1.0E-12D >= previous, "delay is monotonic in strength");
+            check(s - previous < 0.1D, "delay never jumps between adjacent strengths");
+            previous = s;
+        }
+        check(CommunicationMath.coordinationSeconds(150, false, 50.0D, false, CommunicationMath.Complexity.SIMPLE, t)
+                < CommunicationMath.coordinationSeconds(150, false, 50.0D, false, n, t), "simple orders are cheaper");
+        check(CommunicationMath.coordinationSeconds(150, false, 50.0D, false, CommunicationMath.Complexity.COMPLEX, t)
+                > CommunicationMath.coordinationSeconds(150, false, 50.0D, false, n, t), "complex orders cost more");
+        check(CommunicationMath.coordinationSeconds(150, false, 90.0D, false, n, t)
+                < CommunicationMath.coordinationSeconds(150, false, 20.0D, false, n, t), "discipline shortens the delay");
+        check(CommunicationMath.distanceSeconds(20.0D, t) == 0.0D, "no distance delay inside the local radius");
+        check(CommunicationMath.distanceSeconds(1.0E6D, t) <= t.maxDistanceSeconds() + 1.0E-9D, "distance delay is bounded");
+        check(CommunicationMath.distanceSeconds(Double.NaN, t) == 0.0D, "non-finite distance is safe");
+        CommunicationMath.OrderDelay big = CommunicationMath.orderDelay(1.0E6D, 100000, false, 0.0D, true,
+                CommunicationMath.Complexity.COMPLEX, t);
+        check(big.dueTicks() <= t.maxSeconds() * 20 + 1, "total delay is capped");
+        check(big.receivedTicks() <= big.dueTicks(), "an order is received before it executes");
+        CommunicationMath.OrderDelay small = CommunicationMath.orderDelay(0.0D, 25, true, 50.0D, false, n, t);
+        check(small.dueTicks() == 4, "a small local regiment acts in 0.2 s: " + small.dueTicks());
+        CommunicationMath.Curve parsed = CommunicationMath.Curve.parse(List.of("300=5", "1=0.2", "bad", "150=2.5"),
+                CommunicationMath.OrderTiming.DEFAULT_CURVE);
+        check(Math.abs(parsed.at(150) - 2.5D) < 1.0E-9D && Math.abs(parsed.at(1) - 0.2D) < 1.0E-9D, "anchors parse in any order");
+        check(CommunicationMath.Curve.parse(List.of(), CommunicationMath.OrderTiming.DEFAULT_CURVE)
+                == CommunicationMath.OrderTiming.DEFAULT_CURVE, "empty config falls back to the defaults");
     }
 
     private static void specializedEligibility() {
         double m = SpecializedFormationRules.DEFAULT_SPEAR_MAJORITY;
         var spears = new SpecializedFormationRules.Composition(20, 0, 14);
-        check(SpecializedFormationRules.spearHedge(spears, m), "70% spears is eligible");
-        check(!SpecializedFormationRules.spearHedge(new SpecializedFormationRules.Composition(20, 0, 13), m),
+        check(SpecializedFormationRules.spearHedge(RegimentSubtype.SPEARMEN, spears, m), "70% spears is eligible");
+        check(!SpecializedFormationRules.spearHedge(RegimentSubtype.SPEARMEN, new SpecializedFormationRules.Composition(20, 0, 13), m),
                 "65% spears is not eligible");
-        check(!SpecializedFormationRules.spearHedge(new SpecializedFormationRules.Composition(1, 0, 1), m),
+        check(!SpecializedFormationRules.spearHedge(RegimentSubtype.SPEARMEN, new SpecializedFormationRules.Composition(1, 0, 1), m),
                 "a single man is no hedge");
-        check(!SpecializedFormationRules.spearHedge(new SpecializedFormationRules.Composition(20, 12, 8), m),
+        check(!SpecializedFormationRules.spearHedge(RegimentSubtype.SPEARMEN, new SpecializedFormationRules.Composition(20, 12, 8), m),
                 "a mounted regiment is no hedge");
-        check(SpecializedFormationRules.wedge(new SpecializedFormationRules.Composition(10, 6, 0)), "cavalry majority forms a wedge");
-        check(!SpecializedFormationRules.wedge(new SpecializedFormationRules.Composition(10, 5, 0)), "half cavalry is not a majority");
-        int mask = SpecializedFormationRules.mask(spears, m);
+        check(SpecializedFormationRules.wedge(RegimentSubtype.OTHER_MELEE_CAVALRY, new SpecializedFormationRules.Composition(10, 6, 0)), "cavalry majority forms a wedge");
+        check(!SpecializedFormationRules.wedge(RegimentSubtype.OTHER_MELEE_CAVALRY, new SpecializedFormationRules.Composition(10, 5, 0)), "half cavalry is not a majority");
+        int mask = SpecializedFormationRules.mask(RegimentSubtype.SPEARMEN, spears, m, SpecializedFormationRules.DEFAULT_PIKE_READINESS);
         check(mask == SpecializedFormationRules.SPEAR_HEDGE, "mask reports only the hedge bit");
-        check(SpecializedFormationRules.spearHedge(new SpecializedFormationRules.Composition(10, 0, 9), 1.5D) == false
-                || SpecializedFormationRules.spearHedge(new SpecializedFormationRules.Composition(10, 0, 10), 1.5D),
+        check(SpecializedFormationRules.spearHedge(RegimentSubtype.SPEARMEN, new SpecializedFormationRules.Composition(10, 0, 9), 1.5D) == false
+                || SpecializedFormationRules.spearHedge(RegimentSubtype.SPEARMEN, new SpecializedFormationRules.Composition(10, 0, 10), 1.5D),
                 "the majority setting is clamped");
         for (int n = 2; n <= 2000; n += 7) {
             int ranks = SpecializedFormationRules.hedgeRanks(n);
@@ -98,6 +132,8 @@ public final class BattlefieldCommandSelfTest {
 
     private static void formationKinds() {
         check(FormationKind.SPEAR_HEDGE.ordinal() == FormationKind.CAVALRY_WEDGE.ordinal() + 1, "hedge appended after the wedge");
+        check(FormationKind.PIKE_BLOCK.ordinal() == FormationKind.SPEAR_HEDGE.ordinal() + 1, "pike block appended after the hedge");
+        check(FormationKind.PIKE_BLOCK.specialized() && FormationKind.PIKE_BLOCK.next() == FormationKind.MARCH, "pike block is specialized");
         check(FormationKind.MARCH.ordinal() == 0 && FormationKind.CAVALRY_WEDGE.ordinal() == 9, "existing ordinals are unchanged");
         check(FormationKind.SPEAR_HEDGE.specialized() && FormationKind.CAVALRY_WEDGE.specialized(), "both are specialized");
         FormationKind k = FormationKind.MARCH;
@@ -150,6 +186,85 @@ public final class BattlefieldCommandSelfTest {
         double sum = 0.0D;
         for (int i = 0; i < 2000; i++) sum += FormationIrregularity.noise(new UUID(i * 7919L, i * 104729L), 0);
         check(Math.abs(sum / 2000.0D) < 0.05D, "irregularity has no systematic drift of the whole block");
+    }
+
+    private static void pikeBlock() {
+        double r = SpecializedFormationRules.DEFAULT_PIKE_READINESS;
+        var pikes = new SpecializedFormationRules.Composition(30, 0, 0, 22);
+        check(SpecializedFormationRules.pikeBlock(RegimentSubtype.PIKEMEN, pikes, r), "ready pikemen form a block");
+        check(!SpecializedFormationRules.pikeBlock(RegimentSubtype.SPEARMEN, pikes, r), "only Pikemen regiments form a pike block");
+        check(!SpecializedFormationRules.pikeBlock(RegimentSubtype.PIKEMEN, new SpecializedFormationRules.Composition(30, 0, 0, 20), r),
+                "too few real pikes: no block");
+        check(!SpecializedFormationRules.spearHedge(RegimentSubtype.PIKEMEN, new SpecializedFormationRules.Composition(30, 0, 30, 0),
+                SpecializedFormationRules.DEFAULT_SPEAR_MAJORITY), "Pikemen do not get the Spear Hedge");
+        check(!SpecializedFormationRules.wedge(RegimentSubtype.HORSE_ARCHERS, new SpecializedFormationRules.Composition(10, 10, 0)),
+                "missile cavalry has no wedge");
+        check(!SpecializedFormationRules.wedge(null, new SpecializedFormationRules.Composition(10, 10, 0)),
+                "Auto/legacy regiments get no specialized formation");
+        check(SpecializedFormationRules.wedge(RegimentSubtype.KNIGHTS, new SpecializedFormationRules.Composition(10, 8, 0))
+                && SpecializedFormationRules.wedge(RegimentSubtype.LANCERS, new SpecializedFormationRules.Composition(10, 8, 0)),
+                "mounted melee subtypes may wedge");
+        check(!SpecializedFormationRules.wedge(RegimentSubtype.KNIGHTS, new SpecializedFormationRules.Composition(10, 3, 0)),
+                "dismounted knights cannot wedge");
+        check(SpecializedFormationRules.mask(RegimentSubtype.PIKEMEN, pikes, 0.7D, r) == SpecializedFormationRules.PIKE_BLOCK,
+                "mask reports only the pike bit");
+        for (int n : new int[]{6, 24, 80, 200, 600}) {
+            List<FormationSlotMath.Offset> slots = FormationSlotMath.create(FormationKind.PIKE_BLOCK, n, 1.0D, 0, 0.0D, false);
+            check(slots.size() == n, "pike block has one slot per man");
+            Set<Long> rows = new HashSet<>();
+            for (FormationSlotMath.Offset o : slots) rows.add(Math.round(o.back() * 100.0D));
+            check(rows.size() >= 3 && rows.size() <= 6, "pike block depth is 3-6 ranks for " + n + ": " + rows.size());
+        }
+    }
+
+    private static void hedgePace() {
+        check(SpecializedFormationRules.paceFactor("SPEAR_HEDGE", 0.75D) == 0.75D, "Spear Hedge marches at 0.75x");
+        check(SpecializedFormationRules.paceFactor("PIKE_BLOCK", 0.75D) == 1.0D
+                && SpecializedFormationRules.paceFactor("LINE", 0.75D) == 1.0D
+                && SpecializedFormationRules.paceFactor(null, 0.75D) == 1.0D, "every other shape keeps its pace");
+        check(SpecializedFormationRules.paceFactor("SPEAR_HEDGE", Double.NaN) == 0.75D, "non-finite setting is safe");
+        check(SpecializedFormationRules.paceFactor("SPEAR_HEDGE", 0.0D) >= 0.3D, "pace is bounded below");
+    }
+
+    /** Neighbours keep footprint + clearance on at least one axis for every soldier pair. */
+    private static void collisionSafeIrregularity() {
+        double[][] cases = {{1.0D, 1.1D, 0.6D}, {0.92D, 0.95D, 0.6D}, {1.6D, 1.8D, 1.4D}, {0.7D, 0.7D, 0.6D}};
+        double clearance = 0.12D;
+        for (double[] c : cases) {
+            double file = c[0], rank = c[1], footprint = c[2];
+            int columns = 12, rows = 4;
+            FormationSlotMath.Offset[][] placed = new FormationSlotMath.Offset[rows][columns];
+            for (int r = 0; r < rows; r++) {
+                for (int col = 0; col < columns; col++) {
+                    UUID id = new UUID(r * 1_000_003L + col, col * 7_919L - r);
+                    placed[r][col] = FormationIrregularity.apply(new FormationSlotMath.Offset(col * file, r * rank), id,
+                            0.0D, rank, file, footprint, clearance);
+                }
+            }
+            for (int r = 0; r < rows; r++) {
+                for (int col = 0; col < columns; col++) {
+                    for (int dr = 0; dr <= 1; dr++) {
+                        for (int dc = -1; dc <= 1; dc++) {
+                            if (dr == 0 && dc <= 0) continue;
+                            int r2 = r + dr, c2 = col + dc;
+                            if (r2 >= rows || c2 < 0 || c2 >= columns) continue;
+                            double dx = Math.abs(placed[r][col].right() - placed[r2][c2].right());
+                            double dz = Math.abs(placed[r][col].back() - placed[r2][c2].back());
+                            // Required gap on an axis: footprint + clearance, or the canonical gap if the
+                            // formation's own spacing is already tighter (irregularity never makes it worse).
+                            double needX = dc == 0 ? Double.POSITIVE_INFINITY : Math.min(footprint + clearance, Math.abs(dc) * file);
+                            double needZ = dr == 0 ? Double.POSITIVE_INFINITY : Math.min(footprint + clearance, dr * rank);
+                            check(dx >= needX - 1.0E-9D || dz >= needZ - 1.0E-9D,
+                                    "neighbour footprints never intersect (spacing " + file + "/" + rank + ")");
+                        }
+                    }
+                }
+            }
+        }
+        check(FormationIrregularity.safeAmplitude(0.6D, 0.6D, 0.12D) == 0.0D, "too-tight spacing stands straight");
+        UUID soldier = UUID.fromString("5f2a2b4e-1111-4222-8333-944455556666");
+        var ragged = FormationIrregularity.apply(new FormationSlotMath.Offset(0, 0), soldier, 20.0D, 2.0D, 2.0D, 0.6D, 0.12D);
+        check(ragged.back() != 0.0D || ragged.right() != 0.0D, "with room to spare, low discipline stays ragged");
     }
 
     private static OfficerWithdrawalRules.Inputs crisis() {

@@ -6,7 +6,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class RTSCameraNetwork {
-    private static final String PROTOCOL = "rts-camera-172";
+    private static final String PROTOCOL = "rts-camera-173";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RecruitsRTSCameraMod.MOD_ID, "main"),
@@ -100,8 +100,14 @@ public final class RTSCameraNetwork {
         CHANNEL.registerMessage(id++, PendingOrdersSyncPacket.class,
                 PendingOrdersSyncPacket::encode, PendingOrdersSyncPacket::decode, PendingOrdersSyncPacket::handle,
                 java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT));
-        CHANNEL.registerMessage(id, AggroStancePacket.class,
+        CHANNEL.registerMessage(id++, AggroStancePacket.class,
                 AggroStancePacket::encode, AggroStancePacket::decode, AggroStancePacket::handle,
+                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER));
+        CHANNEL.registerMessage(id++, GroupSubtypeSyncPacket.class,
+                GroupSubtypeSyncPacket::encode, GroupSubtypeSyncPacket::decode, GroupSubtypeSyncPacket::handle,
+                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id, SetGroupSubtypePacket.class,
+                SetGroupSubtypePacket::encode, SetGroupSubtypePacket::decode, SetGroupSubtypePacket::handle,
                 java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER));
     }
 }

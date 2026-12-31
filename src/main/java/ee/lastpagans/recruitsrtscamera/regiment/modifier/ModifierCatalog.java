@@ -19,12 +19,16 @@ public final class ModifierCatalog {
     public static final ModifierDefinition FIELD_MARSHAL_PRESENCE =
             new ModifierDefinition("field_marshal_presence", "Field Marshal Presence", "minecraft:golden_sword");
 
+    /** Reports the authoritative Spear Hedge pace factor (vanilla shield icon). */
+    public static final ModifierDefinition SPEAR_HEDGE_PACE =
+            new ModifierDefinition("spear_hedge_pace", "Spear Hedge", "minecraft:shield");
+
     public static final int MAX_ACTIVE = 8;
 
     private static final Map<String, ModifierDefinition> BY_ID = new LinkedHashMap<>();
 
     static {
-        for (ModifierDefinition definition : List.of(OFFICER_PRESENCE, STANDARD_BEARER, FIELD_MARSHAL_PRESENCE)) {
+        for (ModifierDefinition definition : List.of(OFFICER_PRESENCE, STANDARD_BEARER, FIELD_MARSHAL_PRESENCE, SPEAR_HEDGE_PACE)) {
             BY_ID.put(definition.id(), definition);
         }
     }

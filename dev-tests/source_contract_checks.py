@@ -839,7 +839,7 @@ require(cavalry_combat, "equippedMeleeDamage", "cavalry impact must include its 
 require(cavalry_combat, "state.lastSpeed", "cavalry impact must scale from measured travel speed")
 require(source("src/main/java/ee/lastpagans/recruitsrtscamera/regiment/ChargeSession.java"), "genuineAdvance", "charge momentum must come only from a measured genuine advance")
 require(stat_service, "movementPenalty /= 1.75D", "mounted carried weight impact must be 1.75x lower")
-require(network, 'PROTOCOL = "rts-camera-172"', "order transmission, officer reports and formation eligibility require protocol 172")
+require(network, 'PROTOCOL = "rts-camera-173"', "regiment subtypes and their sync packets require protocol 173")
 require(pathfinder, "supportedRiseAhead", "mounted movement needs an early collision-backed rise probe")
 require(steering, "Math.max(current.y, 0.52D)",
         "local mounted steering must actively lift over a verified one-block rise")
@@ -1242,9 +1242,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.30.0-server.1", "semantic version must be updated")
-require(controller, "0.30.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.30.0-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.31.0-server.1", "semantic version must be updated")
+require(controller, "0.31.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.31.0-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1383,13 +1383,13 @@ reports = source(J + "command/BattlefieldReports.java")
 require(reports, "OfficerService.officer(level, groupId, ownerId)", "reports come only from the real, present, assigned officer")
 require(reports, "MessageCourier.send(", "reports travel back with communication delay")
 kind = source(J + "formation/FormationKind.java")
-if kind.index("CAVALRY_WEDGE,") > kind.index("SPEAR_HEDGE;"):
-    raise AssertionError("SPEAR_HEDGE must be appended after CAVALRY_WEDGE (no ordinal shift)")
+if not (kind.index("CAVALRY_WEDGE,") < kind.index("SPEAR_HEDGE,") < kind.index("PIKE_BLOCK;")):
+    raise AssertionError("SPEAR_HEDGE then PIKE_BLOCK must be appended after CAVALRY_WEDGE (no ordinal shift)")
 special = source(J + "formation/SpecializedFormations.java")
-require(special, 'path.contains("halberd")', "halberds are not spears")
-require(source(J + "network/SetFormationPacket.java"), "SpecializedFormations.refusal(packet.kind, allRecruits)",
+require(special, "WeaponClass.SPEAR", "spears are recognised by the subtype weapon classifier (halberds excluded)")
+require(source(J + "network/SetFormationPacket.java"), "SpecializedFormations.refusal(packet.kind, sender.serverLevel(), groupId, allRecruits)",
         "specialized eligibility is rechecked on delivery")
-require(source(J + "network/OrderIntake.java"), "SpecializedFormations.refusal(p.kind(), e.getValue())",
+require(source(J + "network/OrderIntake.java"), "SpecializedFormations.refusal(p.kind(), sender.serverLevel(), e.getKey(), e.getValue())",
         "invalid specialized requests are refused at issue")
 require(source(J + "battle/ChargeManager.java"), "spearSupport(victim, attacker)",
         "spear support comes from real neighbouring spears")
@@ -1397,10 +1397,67 @@ controller_formation = source(J + "formation/NativeFormationController.java")
 require(controller_formation, "irregular(state, recruit.getUUID(), offset)", "Discipline irregularity applies to desired positions")
 require(controller_formation, "refillVacancy(", "rank refill still uses canonical slots")
 config = source(J + "config/RTSServerConfig.java")
-for key in ("minTransmissionSeconds", "blocksPerSecond", "maxTransmissionSeconds", "reactionScale",
+for key in ("minTransmissionSeconds", "blocksPerSecond", "maxTransmissionSeconds",
             "moraleBandAboveRout", "confirmSeconds", "minLossFraction", "spearHedgeMajority", "disciplineIrregularity"):
     require(config, '"' + key + '"', "Update 3 tunable missing: " + key)
 overlay_u3 = source(J + "client/CommanderOverlay.java")
 require(overlay_u3, "Items.CLOCK", "the pending order indicator uses the vanilla clock item")
 forbid(overlay_u3, "AdvisorClient", "the advisor UI must be gone")
-print("0.30.0-server.1 source contracts passed")
+
+# --- Update 4: Regiment Subtypes and Playtest Fixes (0.31.0) ----------------------------------
+mixins = source("src/main/resources/recruits_rts_camera.mixins.json")
+for name in ("RecruitsGroupsManagerMixin", "MessageGroupSubtypeMixin", "MessageAssignNearbySubtypeMixin",
+             "MessageUpdateGroupSubtypeMixin", "RecruitHireSubtypeMixin", "EditOrAddGroupScreenMixin", "ScreenChildrenAccess"):
+    require(mixins, '"' + name + '"', "Update 4 mixin must be registered: " + name)
+manager_mixin = source(J + "mixin/RecruitsGroupsManagerMixin.java")
+for method in ('method = "addMember"', 'method = "mergeGroups"', 'method = "splitGroup"', "broadCastGroupsToPlayer"):
+    require(manager_mixin, method, "native membership path must be gated: " + method)
+require(source(J + "mixin/MessageGroupSubtypeMixin.java"), 'method = "setGroup", at = @At("HEAD")',
+        "individual assignment is validated before the native removal from the old group")
+nearby = source(J + "mixin/MessageAssignNearbySubtypeMixin.java")
+require(nearby, "RegimentSubtypes.bulkOrder(player)", "Assign Nearby runs in a deterministic order")
+require(nearby, "SubtypeRules.planBulk(", "Assign Nearby uses the shared bulk admission policy")
+editor = source(J + "mixin/EditOrAddGroupScreenMixin.java")
+require(editor, "imageHeight += RTS$ROW", "the native editor panel grows by one row")
+require(editor, "leftPos + 7, nativeBottom, 180, 20", "one full-width subtype row directly above Add/Cancel")
+require(editor, "widget.setY(nativeBottom + RTS$ROW)", "native Add/Save and Cancel move down")
+require(editor, 'method = "addGroup", at = @At("TAIL")', "the subtype draft commits only with native Add")
+require(editor, 'method = "editGroup", at = @At("HEAD")', "the subtype draft commits only with native Save")
+forbid(editor, "extends ContainerScreen", "no new screen: the native editor is extended in place")
+rules = source(J + "regiment/subtype/SubtypeRules.java")
+require(rules, '" cannot join a " + group.subtype().label() + " regiment."', "rejection text: X cannot join a Y regiment.")
+require(rules, "The regiment must be empty to change its subtype", "populated groups cannot be retyped")
+subtypes = source(J + "regiment/subtype/RegimentSubtypes.java")
+require(subtypes, "nativeGroup", "the native RecruitsGroup roster is the authoritative membership")
+forbid(subtypes, "LivingTickEvent", "no per-tick member scans for subtype enforcement")
+require(source(J + "network/SetGroupSubtypePacket.java"), "RegimentSubtypes.requestChange", "server-side retype validation")
+require(network, "GroupSubtypeSyncPacket", "subtype sync packet registered")
+require(network, "SetGroupSubtypePacket", "subtype change packet registered")
+# Playtest fix 1: movement generations
+require(controller_formation, "MovementGenerations.advance(", "accepted replacements advance the movement generation")
+require(controller_formation, "MovementGenerations.isCurrent(state.groupId, movementGeneration)", "stale route jobs cannot regain control")
+require(controller_formation, "agent.retired", "path jobs of replaced states are retired")
+require(source(J + "runtime/RecruitAIScheduler.java"), "public static void supersede(", "superseded route jobs free their slot")
+for packet in ("MoveGroupsPacket", "SlowMoveGroupsPacket", "HastyMoveGroupsPacket"):
+    text = source(J + "network/" + packet + ".java")
+    if text.index("RouteManager.cancel(") < text.index("That destination is outside tactical range."):
+        raise AssertionError(packet + ": a refused move must not cancel the current movement")
+# Playtest fix 2: stats panel focus
+require(overlay_u3, "UUID hoveredGroup = statsFocusGroup();", "the stats panel is locked to the selection")
+forbid(overlay_u3, "hoveredGroup = RTSCameraController.commanderHoveredFriendlyGroup()", "world hover never drives the stats panel")
+require(controller, "CommanderOverlay.isMouseOver()) {", "HUD regions take hit priority over the world")
+# Playtest fix 3: collision-safe irregularity
+require(source(J + "formation/FormationIrregularity.java"), "safeAmplitude(", "irregularity is clamped by footprint and clearance")
+require(controller_formation, "RTSServerConfig.FORMATION_CLEARANCE.get()", "irregularity uses the configured clearance")
+# Playtest fix 4: hedge pace and shields
+require(source(J + "movement/RTSMovementBoostManager.java"), "* formationPaceFactor(groupId)", "one authoritative hedge pace factor")
+require(source(J + "battle/RegimentModifierService.java"), "SPEAR_HEDGE_PACE", "the hedge pace is shown as a modifier")
+require(source(J + "combat/ShieldTactics.java"), "hedgeShieldWall(recruit)", "hedge front rank raises real shields")
+# Playtest fix 5: size-proportional order delays
+require(transmission, "RegimentSubtypes.primaryStrength(", "order delay uses the authoritative primary strength")
+require(transmission, "CommunicationMath.orderDelay(", "order delay uses the size curve")
+for key in ("coordinationAnchors", "officerCoordinationAnchors", "simpleOrderFactor", "pikeBlockReadiness", "spearHedgePace",
+            "plannedClearance", "itemOverrides", "entityOverrides"):
+    require(config, '"' + key + '"', "Update 4 tunable missing: " + key)
+forbid(config, '"reactionScale"', "the Update 3 reaction scale is replaced by the size curve")
+print("0.31.0-server.1 source contracts passed")
