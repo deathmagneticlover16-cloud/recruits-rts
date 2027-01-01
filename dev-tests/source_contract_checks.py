@@ -1242,9 +1242,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.31.0-server.1", "semantic version must be updated")
-require(controller, "0.31.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.31.0-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.31.1-server.1", "semantic version must be updated")
+require(controller, "0.31.1-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.31.1-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1460,4 +1460,19 @@ for key in ("coordinationAnchors", "officerCoordinationAnchors", "simpleOrderFac
             "plannedClearance", "itemOverrides", "entityOverrides"):
     require(config, '"' + key + '"', "Update 4 tunable missing: " + key)
 forbid(config, '"reactionScale"', "the Update 3 reaction scale is replaced by the size curve")
-print("0.31.0-server.1 source contracts passed")
+
+# --- 0.31.1: merged crowd renderer (former Recruits Performance) -----------------------------
+if (ROOT / (J + "crowd/RecruitsPerformance.java")).exists():
+    raise AssertionError("the standalone entry point must not be merged (one @Mod per jar)")
+crowd_entry = source(J + "crowd/CrowdRendering.java")
+require(crowd_entry, 'STANDALONE_MOD_ID = "recruitsperformance"', "the merged renderer detects the old standalone jar")
+require(crowd_entry, '"recruits-rts-camera-crowd-client.toml"', "the merged renderer keeps its own client config file")
+require(source(J + "RecruitsRTSCameraMod.java"), "CrowdRendering.bootstrap()", "the crowd renderer is bootstrapped by RTS")
+crowd = source(J + "crowd/client/render/CrowdRenderer.java")
+require(crowd, "CrowdRendering.active()", "the built-in renderer stands down when the standalone mod is installed")
+require(crowd, "Minecraft.getInstance().shouldEntityAppearGlowing(entity)", "outlined recruits (RTS selection) keep the vanilla outline path")
+forbid(crowd, "entity.isCurrentlyGlowing()) return false", "the glowing-flag-only check missed RTS outlines")
+for legacy in ("dev.lastpagans.recruitsperformance",):
+    for path in (ROOT / J / "crowd").rglob("*.java"):
+        forbid(path.read_text(encoding="utf-8"), legacy, "merged renderer must use the RTS package: " + str(path))
+print("0.31.1-server.1 source contracts passed")

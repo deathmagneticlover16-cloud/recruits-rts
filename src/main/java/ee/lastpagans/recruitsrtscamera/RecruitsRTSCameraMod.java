@@ -21,6 +21,7 @@ public final class RecruitsRTSCameraMod {
 
     public RecruitsRTSCameraMod() {
         var modBus = FMLJavaModLoadingContext.get().getModEventBus();
+        ee.lastpagans.recruitsrtscamera.crowd.CrowdRendering.bootstrap();
         RTSEntities.register(modBus);
         RTSSounds.register(modBus);
         RTSParticles.register(modBus);
