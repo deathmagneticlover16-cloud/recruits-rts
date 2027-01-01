@@ -62,6 +62,13 @@ public final class MeshCache implements AutoCloseable {
                 () -> HumanoidMeshConverter.convert(model, fullDetail));
     }
 
+    /** Extra body-bone geometry from RTS features (female recruit figures), shared per geometry key. */
+    public MeshHandle attached(String geometry, ResourceLocation texture, MeshKey.Kind kind, int tint,
+                               java.util.function.Supplier<MeshData> factory) {
+        MeshKey key = new MeshKey(geometry, texture, -1, kind);
+        return handle(key, geometry, texture, tint, factory::get);
+    }
+
     public MeshHandle horse(Object model, ResourceLocation texture, int tint, MeshKey.Kind kind,
                             boolean fullDetail) {
         String geometry = "icy-horse:" + kind + ":" + model.getClass().getName() + ":"

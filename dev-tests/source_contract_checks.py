@@ -1242,9 +1242,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.31.1-server.1", "semantic version must be updated")
-require(controller, "0.31.1-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.31.1-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.32.0-server.1", "semantic version must be updated")
+require(controller, "0.32.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.32.0-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1475,4 +1475,18 @@ forbid(crowd, "entity.isCurrentlyGlowing()) return false", "the glowing-flag-onl
 for legacy in ("dev.lastpagans.recruitsperformance",):
     for path in (ROOT / J / "crowd").rglob("*.java"):
         forbid(path.read_text(encoding="utf-8"), legacy, "merged renderer must use the RTS package: " + str(path))
-print("0.31.1-server.1 source contracts passed")
+
+# --- 0.32.0: female recruits (Wildfire's Female Gender Mod support) ----------------------------
+fem = source(J + "female/FemaleRecruits.java")
+require(fem, 'WILDFIRE_ID = "wildfire_gender"', "female recruits key off Wildfire's mod id")
+require(fem, "isLoaded(WILDFIRE_ID)", "female recruits are inactive without Wildfire")
+require(fem, 'Class.forName("com.wildfire.main.WildfireHelper")', "Wildfire is reached by reflection (no bundled jar)")
+forbid(source("build.gradle"), "wildfire", "Wildfire must not become a build dependency")
+require(source(J + "crowd/client/render/CrowdRenderer.java"), "CrowdFigures.add(", "instanced recruits get their figure")
+require(source(J + "female/client/FemaleRecruitClientEvents.java"), "new RecruitFigureLayer(", "vanilla-rendered recruits get their figure")
+cfg = source(J + "config/RTSServerConfig.java")
+for key in ('"femaleShare"', '"averageSize"', '"sizeSpread"', '"minSize"', '"maxSize"', '"showInArmor"', '"hurtSounds"'):
+    require(cfg, key, "femaleRecruits config key " + key)
+require(cfg, "barely be noticeable", "config carries the armor realism note")
+require(source("src/main/resources/recruits_rts_camera.mixins.json"), '"RecruitFemaleHurtSoundMixin"', "hurt sound mixin registered")
+print("0.32.0-server.1 source contracts passed")

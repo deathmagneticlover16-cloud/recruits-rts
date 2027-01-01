@@ -138,6 +138,9 @@ public final class CrowdRenderer {
                         + visualLayer.texture());
                 add(layer, instance.tinted(layer.tint()));
             }
+            // RTS: female recruit figures (Wildfire's Female Gender Mod support), skinned to the body bone.
+            ee.lastpagans.recruitsrtscamera.female.client.CrowdFigures.add(entity, texture, model, visualLayers, cache,
+                    handle -> add(handle, instance.tinted(handle.tint())));
             for (MeshHandle equipment : cache.equipment(entity, renderer, model, fullDetail, cruorDetail)) {
                 add(equipment, instance.tinted(equipment.tint()));
             }

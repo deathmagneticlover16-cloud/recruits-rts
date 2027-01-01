@@ -21,6 +21,14 @@ public final class RTSServerConfig {
     public static final ForgeConfigSpec.DoubleValue ORDER_COMPLEX_FACTOR;
     public static final ForgeConfigSpec.DoubleValue ORDER_MAX_SECONDS;
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> SUBTYPE_ITEM_OVERRIDES;
+    public static final ForgeConfigSpec.BooleanValue FEMALE_RECRUITS_ENABLED;
+    public static final ForgeConfigSpec.DoubleValue FEMALE_RECRUITS_SHARE;
+    public static final ForgeConfigSpec.DoubleValue FEMALE_BUST_MEAN;
+    public static final ForgeConfigSpec.DoubleValue FEMALE_BUST_SPREAD;
+    public static final ForgeConfigSpec.DoubleValue FEMALE_BUST_MIN;
+    public static final ForgeConfigSpec.DoubleValue FEMALE_BUST_MAX;
+    public static final ForgeConfigSpec.BooleanValue FEMALE_SHOW_IN_ARMOR;
+    public static final ForgeConfigSpec.BooleanValue FEMALE_HURT_SOUNDS;
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> SUBTYPE_ENTITY_OVERRIDES;
     public static final ForgeConfigSpec.DoubleValue PIKE_BLOCK_READINESS;
     public static final ForgeConfigSpec.DoubleValue SPEAR_HEDGE_PACE;
@@ -367,6 +375,38 @@ public final class RTSServerConfig {
                 .defineInRange("pikeBlockReadiness", 0.70D, 0.30D, 1.00D);
         SPEAR_HEDGE_PACE = BUILDER.comment("Movement pace of a regiment marching in Spear Hedge, relative to its ordinary pace.")
                 .defineInRange("spearHedgePace", 0.75D, 0.30D, 1.00D);
+        BUILDER.pop();
+
+        BUILDER.comment(
+                "Female recruits, shown through Wildfire's Female Gender Mod (wildfire_gender). Nothing here does",
+                "anything unless that mod is installed. Gender and size are purely visual and are derived from each",
+                "recruit's UUID, so every player sees the same soldier the same way and nothing is stored or sent.",
+                "Realism note: in period armor a woman's figure would barely be noticeable, if at all. Minecraft's",
+                "blocky models need some visible cue to tell soldiers apart, so a moderate shape is kept in armor;",
+                "set showInArmor=false for the realistic look.")
+                .push("femaleRecruits");
+        FEMALE_RECRUITS_ENABLED = BUILDER.comment("Show female recruits when Wildfire's Female Gender Mod is installed.")
+                .define("enabled", true);
+        FEMALE_RECRUITS_SHARE = BUILDER.comment("Share of human-looking recruits that are women (0 = none, 1 = all).")
+                .defineInRange("femaleShare", 0.50D, 0.0D, 1.0D);
+        FEMALE_BUST_MEAN = BUILDER.comment(
+                        "Average bust size on Wildfire's 0.0-0.8 scale. Sizes follow a bell curve around this value, cut off",
+                        "at minSize/maxSize: most soldiers are close to average, and both extremes are rare but possible.")
+                .defineInRange("averageSize", 0.55D, 0.0D, 0.8D);
+        FEMALE_BUST_SPREAD = BUILDER.comment("Standard deviation of the bell curve. With the defaults about two thirds of women",
+                        "are within 0.09 of average, about 1% are near minSize and about 0.5% near maxSize.")
+                .defineInRange("sizeSpread", 0.09D, 0.01D, 0.4D);
+        FEMALE_BUST_MIN = BUILDER.comment("Smallest size that can appear. Kept well above zero: a flat result would be",
+                        "indistinguishable from a male soldier, which defeats the purpose.")
+                .defineInRange("minSize", 0.33D, 0.0D, 0.8D);
+        FEMALE_BUST_MAX = BUILDER.comment("Largest size that can appear (Wildfire's own maximum is 0.8).")
+                .defineInRange("maxSize", 0.80D, 0.0D, 0.8D);
+        FEMALE_SHOW_IN_ARMOR = BUILDER.comment(
+                        "Draw the shape over chestplates that Wildfire says cover the chest (it follows Wildfire's armor rules,",
+                        "so armor that Wildfire marks as always hiding the chest stays flat either way).")
+                .define("showInArmor", true);
+        FEMALE_HURT_SOUNDS = BUILDER.comment("Female recruits use Wildfire's female hurt sound (needs Wildfire on the server too).")
+                .define("hurtSounds", true);
         BUILDER.pop();
 
         SERVER = BUILDER.build();
