@@ -1,6 +1,6 @@
 # Female Recruits (Wildfire's Female Gender Mod support)
 
-Since 0.32.0. **Active only when Wildfire's Female Gender Mod (`wildfire_gender`) is installed.**
+Since 0.32.0 (any armor since 0.32.1). **Active only when Wildfire's Female Gender Mod (`wildfire_gender`) is installed.**
 Without it nothing changes and no Wildfire classes are touched. RTS reaches Wildfire by reflection,
 so no Wildfire jar is bundled and no hard dependency is declared.
 
@@ -45,13 +45,17 @@ Follows Wildfire's armor rules through its `IGenderArmor` API (including per-ite
 register):
 
 * no chestplate, or something Wildfire says does not cover the chest: the figure in skin and clothes;
-* a covering chestplate: drawn over the armor using the armor's own texture (dyed leather keeps
+* a covering chestplate: drawn over the armor with the armor's own texture (dyed leather keeps
   its color and overlay), flattened to 70%, or not at all with `showInArmor = false`;
 * armor Wildfire marks as always hiding the chest: flat.
 
-Armor with its own 3D model (Epic Knights, the uniform packs) has no chest cell to map onto, so
-those recruits stay flat in that armor instead of getting a wrongly textured box. Armor trims and
-enchantment glint are not drawn on the figure.
+Since 0.32.1 this works for **any** armor model, as in Wildfire itself. RTS reads the chest face of
+the model the armor actually renders with (`ChestFace`): it renders the torso part into a capture
+buffer and keeps the largest flat, forward-facing plate, then builds the shape on that plate, with
+that plate's position and texture cells. Vanilla armor, Epic Knights armor (including models such as
+the winged hussar plate, whose texture layout differs) and generated uniform models all get a shape
+in their own material. If a model has no usable plate, the standard armor layout is used. Armor trims,
+enchantment glint and Epic Knights surcoat decorations are not drawn on the shape.
 
 The config carries the realism note: in real period armor a woman's figure would hardly show, but
 Minecraft's models need some visible cue.

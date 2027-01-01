@@ -35,6 +35,12 @@ public abstract class RecruitsGroupsManagerMixin {
     private void rts$admit(UUID groupUUID, UUID member, ServerLevel level, CallbackInfo ci) {
         RecruitsGroup group = ((RecruitsGroupsManager) (Object) this).getGroup(groupUUID);
         if (group == null || member == null || level == null) return;
+        // Recruits' spawn egg (and other spawn paths) add the member before the entity is in the
+        // world, so it cannot be inspected yet. Park it and admit it one tick after it joins.
+        if (RegimentSubtypes.deferUntilJoined(level, group.getUUID(), member)) {
+            ci.cancel();
+            return;
+        }
         RegimentSubtypes.Check check = RegimentSubtypes.checkAdmission(level, group.getUUID(), member);
         if (!check.accepted()) {
             RegimentSubtypes.tellOwner(group.getPlayerUUID(), check.reason());

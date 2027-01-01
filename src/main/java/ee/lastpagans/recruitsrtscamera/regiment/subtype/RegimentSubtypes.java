@@ -404,10 +404,49 @@ public final class RegimentSubtypes {
         }
     }
 
+    /** Admissions of soldiers that were not yet in the world: recruit -> (group, expiry tick). */
+    private static final Map<UUID, PendingAdmission> PENDING = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long PENDING_TTL_TICKS = 200L;
+
+    private record PendingAdmission(UUID groupId, long expires) { }
+
+    /**
+     * True when an admission must wait: the soldier is not in any loaded level and has no recorded
+     * role, which is exactly the state of a recruit being spawned from a (copied) spawn egg. Such a
+     * request used to be refused as "not loaded", dropping the recruit's regiment.
+     */
+    public static boolean deferUntilJoined(ServerLevel level, UUID groupId, UUID recruitId) {
+        if (recruitId == null || groupId == null || loadedRecruit(recruitId) != null) return false;
+        RecruitsGroup group = nativeGroup(groupId);
+        if (group == null || (group.members != null && group.members.contains(recruitId))) return false;
+        if (role(level, recruitId) != null) return false;
+        PENDING.put(recruitId, new PendingAdmission(group.getUUID(), tick + PENDING_TTL_TICKS));
+        return true;
+    }
+
+    private static void admitPending(ServerLevel level, AbstractRecruitEntity recruit, PendingAdmission pending) {
+        // One tick later the entity is registered in the level, so the native call passes through
+        // the ordinary gate (classified from its real equipment) and Recruits saves and broadcasts.
+        level.getServer().execute(() -> {
+            if (!recruit.isAlive() || manager() == null) return;
+            RecruitsGroup group = nativeGroup(pending.groupId());
+            if (group == null) return;
+            manager().addMember(group.getUUID(), recruit.getUUID(), level);
+            if (group.members == null || !group.members.contains(recruit.getUUID())) {
+                LOGGER.debug("Spawned recruit {} was refused by regiment {}", recruit.getUUID(), group.getUUID());
+            }
+        });
+    }
+
     /** First verification of a soldier whose role was never recorded (e.g. unloaded at migration). */
     @SubscribeEvent
     public static void onJoin(EntityJoinLevelEvent event) {
         if (event.getLevel().isClientSide() || !(event.getEntity() instanceof AbstractRecruitEntity recruit)) return;
+        PendingAdmission pending = PENDING.remove(recruit.getUUID());
+        if (pending != null && pending.expires() >= tick) {
+            admitPending((ServerLevel) event.getLevel(), recruit, pending);
+            return;
+        }
         UUID groupId = recruit.getGroup();
         if (groupId == null) return;
         ServerLevel level = (ServerLevel) event.getLevel();
@@ -442,6 +481,7 @@ public final class RegimentSubtypes {
             DIRTY_OWNERS.clear();
         }
         if (tick % PRUNE_INTERVAL_TICKS == 0) prune();
+        if (!PENDING.isEmpty() && tick % 20 == 0) PENDING.values().removeIf(p -> p.expires() < tick);
     }
 
     /** Drop metadata of native groups that no longer exist (never touches native data). */

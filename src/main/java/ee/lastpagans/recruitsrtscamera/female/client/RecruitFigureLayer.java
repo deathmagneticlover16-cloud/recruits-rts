@@ -6,7 +6,6 @@ import ee.lastpagans.recruitsrtscamera.crowd.client.scene.RecruitVisualLayers;
 import ee.lastpagans.recruitsrtscamera.female.FemaleRecruits;
 import ee.lastpagans.recruitsrtscamera.female.RecruitBodyMath;
 import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
@@ -42,7 +41,7 @@ public final class RecruitFigureLayer extends RenderLayer<AbstractRecruitEntity,
             getParentModel().body.translateAndRotate(poseStack);
             if (chest == FemaleRecruits.Chest.BARE) {
                 int overlay = LivingEntityRenderer.getOverlayCoords(recruit, 0.0F);
-                ModelPart part = RecruitFigureGeometry.part(bucket, false);
+                RecruitFigureGeometry.Wedge part = RecruitFigureGeometry.wedge(bucket, ChestFace.SKIN, false);
                 part.render(poseStack, buffers.getBuffer(RenderType.entityCutoutNoCull(skin)), light, overlay);
                 for (RecruitVisualLayers.VisualLayer layer : RecruitVisualLayers.layers(recruit, skin)) {
                     part.render(poseStack, buffers.getBuffer(RenderType.entityCutoutNoCull(layer.texture())),
@@ -51,7 +50,7 @@ public final class RecruitFigureLayer extends RenderLayer<AbstractRecruitEntity,
             } else {
                 RecruitArmorLook.Look look = RecruitArmorLook.look(recruit, recruit.getItemBySlot(EquipmentSlot.CHEST));
                 if (look == null) return;
-                ModelPart part = RecruitFigureGeometry.part(bucket, true);
+                RecruitFigureGeometry.Wedge part = RecruitFigureGeometry.wedge(bucket, look.face(), true);
                 int tint = look.tint();
                 part.render(poseStack, buffers.getBuffer(RenderType.armorCutoutNoCull(look.texture())), light,
                         OverlayTexture.NO_OVERLAY, ((tint >> 16) & 255) / 255.0F, ((tint >> 8) & 255) / 255.0F,

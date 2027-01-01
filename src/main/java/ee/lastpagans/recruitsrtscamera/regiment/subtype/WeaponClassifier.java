@@ -86,6 +86,8 @@ public final class WeaponClassifier {
         }
         if (ThrowableWeaponManager.isSupportedThrowable(stack)) return new Result(WeaponClass.JAVELIN, "supported javelin");
         if (EpicKnightsLanceCompat.isLanceItem(stack.getItem())) return new Result(WeaponClass.LANCE, "Epic Knights lance");
+        WeaponClass epic = EpicKnightsWeapons.classify(id.getNamespace(), id.getPath());
+        if (epic != null) return new Result(epic, "Epic Knights");
 
         WeaponClass token = tokenClass(id.getPath());
         if (token == WeaponClass.UNKNOWN) {

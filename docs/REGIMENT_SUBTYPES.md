@@ -78,8 +78,32 @@ The steps, in order:
 4. Ye Olde Boomstick;
 5. the supported Dark Ages javelin;
 6. the Epic Knights `LanceItem`;
-7. whole-token matching on the item id. "spike" is not a pike and "spearmint" is not a spear;
-8. vanilla crossbow, bow, sword and axe.
+7. the fixed Epic Knights table (`EpicKnightsWeapons`, see below);
+8. whole-token matching on the item id. "spike" is not a pike and "spearmint" is not a spear;
+9. vanilla crossbow, bow, sword and axe.
+
+**Epic Knights** (since 0.32.1). All 343 weapons of Epic Knights 10.15 and its add-ons (Addon 2.6,
+Antique Legacy 1.13, Dark Ages 1.1, Slavic Armory 2.1, Thirty Years War 1.3) have a fixed class, in
+every material tier (the `iron_`, `steel_`, `baroque_steel_` … prefix is ignored). Tested against the
+item lists of those jars (`dev-tests/EpicKnightsWeaponsSelfTest.java`).
+
+| Class | Epic Knights weapons |
+|---|---|
+| Pike | pike, sarissa |
+| Spear | ahlspiess, ranseur, boar spear, partisan, short spear, military fork, pitchfork, goedendag, antique spear, doru, triarii spear, retiarius, rogatina, winged rogatina, Dark Ages spears |
+| Halberd | halberds (incl. concave, French, Swiss), pollax, English and Italian poleaxe, billhook, glaive, guisarme, Welsh guisarme, voulge, fauchard, bardiche, Lochaber axe, Lucerne hammer, hammer spear, war scythe, two-handed evening star, rhomphaia |
+| Lance | chivalry lance, lance |
+| Axe | battle, broad, Dane, francisca, gallowglass, war and Rus axes, Dark Ages axes |
+| Sword | all swords, sabres, messers, seaxes, rapiers, daggers, the sickle; and maces, morning stars, war hammers, clubs and the crow's beak (there is no blunt-weapon subtype, as before) |
+| Javelin / Bow / Crossbow | Dark Ages javelin / longbow / heavy crossbow |
+| Musket | Thirty Years War matchlock musket |
+| Pistol | wheellock pistol: mounted men with it are Mounted Firearm Troops; on foot it maps to no gun subtype |
+
+Not weapons: the blacksmith hammer and the eagle standards. Config overrides and item tags still win.
+
+Soldiers already in a regiment keep their recorded role; the table applies the next time a soldier
+joins a regiment. For example, an existing swordsmen regiment holding concave-halberd men stays as
+it is until those men are reassigned.
 
 ## 4. Where membership is enforced
 
@@ -92,6 +116,7 @@ All paths use one policy, `SubtypeRules.admit`. The rejection text has the form 
 | Merge | all or nothing; mixed or mismatched merges are refused and both groups stay unchanged |
 | Split | both children keep the parent's type; children of a legacy group resolve from their own soldiers |
 | Hire, spawn egg, companion promotion, other `addMember` callers | `RecruitsGroupsManager.addMember` gate; a refused hire still hires the recruit, but without a regiment |
+| Spawn eggs (including copied ones) | the egg adds the member before the recruit is in the world. Since 0.32.1 that admission is parked and decided one tick after the recruit joins, from his real equipment (it used to be refused as "not loaded", dropping the regiment) |
 | Group create/edit packet | a brand-new group cannot arrive with members; removing a group drops its subtype data |
 | Settlements and other mods | through the same native `addMember` / `MessageGroup` paths |
 
@@ -130,7 +155,6 @@ When the row is disabled (grey):
 
 ## 7. Known limitations (not verified in game)
 
-- Epic Knights jars were not available while this was written, so its spear and pike item ids are untested. Token matching ("pike", "spear", …) covers usual names. Otherwise use the item tags or `itemOverrides`.
 - No recruit type produces Logistics yet. It can still be chosen for an empty regiment.
 - Musician is reserved. The Messenger maps to signaler. Standard bearers are item-based (morale banner) and count as ordinary fighters, as before.
 - Knights and Melee Dragoons need an authorized assignment from an integration.

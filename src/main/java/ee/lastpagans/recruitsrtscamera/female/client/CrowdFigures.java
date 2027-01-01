@@ -11,7 +11,6 @@ import ee.lastpagans.recruitsrtscamera.crowd.client.scene.RecruitVisualLayers;
 import ee.lastpagans.recruitsrtscamera.female.FemaleRecruits;
 import ee.lastpagans.recruitsrtscamera.female.RecruitBodyMath;
 import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
@@ -43,30 +42,31 @@ public final class CrowdFigures {
         if (chest == FemaleRecruits.Chest.HIDDEN) return;
         int bucket = RecruitBodyMath.bucket(profile.bust());
         if (chest == FemaleRecruits.Chest.BARE) {
-            String geometry = RecruitFigureGeometry.geometryKey(bucket, false) + ":" + model.getClass().getName();
-            addMesh(cache, sink, geometry, skin, MeshKey.Kind.BODY, 0xFFFFFFFF, model, bucket, false);
+            String geometry = RecruitFigureGeometry.geometryKey(bucket, ChestFace.SKIN, false) + ":" + model.getClass().getName();
+            addMesh(cache, sink, geometry, skin, MeshKey.Kind.BODY, 0xFFFFFFFF, model, bucket, ChestFace.SKIN, false);
             for (RecruitVisualLayers.VisualLayer layer : visualLayers) {
-                addMesh(cache, sink, geometry, layer.texture(), layer.kind(), 0xFFFFFFFF, model, bucket, false);
+                addMesh(cache, sink, geometry, layer.texture(), layer.kind(), 0xFFFFFFFF, model, bucket, ChestFace.SKIN, false);
             }
             return;
         }
         RecruitArmorLook.Look look = RecruitArmorLook.look(entity, entity.getItemBySlot(EquipmentSlot.CHEST));
         if (look == null) return;
-        String geometry = RecruitFigureGeometry.geometryKey(bucket, true) + ":" + model.getClass().getName();
-        addMesh(cache, sink, geometry, look.texture(), MeshKey.Kind.ARMOR, look.tint(), model, bucket, true);
+        String geometry = RecruitFigureGeometry.geometryKey(bucket, look.face(), true) + ":" + model.getClass().getName();
+        addMesh(cache, sink, geometry, look.texture(), MeshKey.Kind.ARMOR, look.tint(), model, bucket, look.face(), true);
         if (look.overlay() != null) {
-            addMesh(cache, sink, geometry, look.overlay(), MeshKey.Kind.ARMOR_OVERLAY, 0xFFFFFFFF, model, bucket, true);
+            addMesh(cache, sink, geometry, look.overlay(), MeshKey.Kind.ARMOR_OVERLAY, 0xFFFFFFFF, model, bucket, look.face(), true);
         }
     }
 
     private static void addMesh(MeshCache cache, Consumer<MeshHandle> sink, String geometry, ResourceLocation texture,
-                                MeshKey.Kind kind, int tint, HumanoidModel<?> model, int bucket, boolean armored) {
-        MeshHandle handle = cache.attached(geometry, texture, kind, tint, () -> capture(model, bucket, armored));
+                                MeshKey.Kind kind, int tint, HumanoidModel<?> model, int bucket, ChestFace face,
+                                boolean armored) {
+        MeshHandle handle = cache.attached(geometry, texture, kind, tint, () -> capture(model, bucket, face, armored));
         if (handle != null) sink.accept(handle);
     }
 
     /** Captures the geometry in the body's bind pose, exactly as the body mesh itself is captured. */
-    private static MeshData capture(HumanoidModel<?> model, int bucket, boolean armored) {
+    private static MeshData capture(HumanoidModel<?> model, int bucket, ChestFace face, boolean armored) {
         MeshData.Builder builder = new MeshData.Builder();
         CaptureVertexConsumer consumer = new CaptureVertexConsumer(builder);
         PartPose bind = model.body.getInitialPose();
@@ -74,8 +74,7 @@ public final class CrowdFigures {
         consumer.pivot(bind.x / 16.0F, bind.y / 16.0F, bind.z / 16.0F);
         PoseStack pose = new PoseStack();
         pose.translate(bind.x / 16.0F, bind.y / 16.0F, bind.z / 16.0F);
-        ModelPart part = RecruitFigureGeometry.part(bucket, armored);
-        part.render(pose, consumer, 0x00F000F0, OverlayTexture.NO_OVERLAY);
+        RecruitFigureGeometry.wedge(bucket, face, armored).render(pose, consumer, 0x00F000F0, OverlayTexture.NO_OVERLAY);
         return builder.buildQuads();
     }
 }

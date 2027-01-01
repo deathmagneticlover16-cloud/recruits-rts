@@ -1242,9 +1242,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.32.0-server.1", "semantic version must be updated")
-require(controller, "0.32.0-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.32.0-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.32.1-server.1", "semantic version must be updated")
+require(controller, "0.32.1-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.32.1-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1489,4 +1489,14 @@ for key in ('"femaleShare"', '"averageSize"', '"sizeSpread"', '"minSize"', '"max
     require(cfg, key, "femaleRecruits config key " + key)
 require(cfg, "barely be noticeable", "config carries the armor realism note")
 require(source("src/main/resources/recruits_rts_camera.mixins.json"), '"RecruitFemaleHurtSoundMixin"', "hurt sound mixin registered")
-print("0.32.0-server.1 source contracts passed")
+
+# --- 0.32.1: spawn-egg admission, chest shape on any armor, Epic Knights table -----------------
+gate = source(J + "mixin/RecruitsGroupsManagerMixin.java")
+require(gate, "RegimentSubtypes.deferUntilJoined(", "spawn-egg admissions wait for the recruit to join")
+sub = source(J + "regiment/subtype/RegimentSubtypes.java")
+require(sub, "PENDING.remove(recruit.getUUID())", "parked admissions are decided on join")
+look = source(J + "female/client/RecruitArmorLook.java")
+require(look, "ChestFace.extract(", "the chest shape follows the real armor model")
+forbid(look, "resolved == fallback", "custom-model armor must not be skipped")
+require(source(J + "regiment/subtype/WeaponClassifier.java"), "EpicKnightsWeapons.classify(", "Epic Knights table is consulted")
+print("0.32.1-server.1 source contracts passed")
