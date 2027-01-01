@@ -1,3 +1,8 @@
+# RTS 0.32.2 (merged crowd renderer)
+
+- Held items are captured per texture. Each draw call an item's renderer makes is grouped by the texture its render type binds, and each group is drawn with that texture. Before, everything was drawn with one guessed sheet (the shield sheet for any shield, the block atlas otherwise), so a shield whose pattern or trim came from another texture showed the whole atlas smeared across it. A render type with no single readable texture, or non-quad geometry, keeps that recruit on the vanilla renderer instead of guessing.
+- Recruits holding an item from a mod in `vanillaItemNamespaces` (default `immersive_melodies`), or using an item with Forge's custom use animation, are drawn by the vanilla renderer while that lasts. The crowd path bakes a held item fixed to the arm and could not follow instrument-playing animations or repositioned items.
+
 # 1.0.0 Alpha 19
 
 - Fixed Java compilation of the GPU-state snapshot by importing `GL_CURRENT_PROGRAM` from LWJGL `GL20C` and `GL_VERTEX_ARRAY_BINDING` from `GL30C` explicitly.

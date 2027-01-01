@@ -1242,9 +1242,9 @@ for name in (
         "painful_death_04", "painful_death_05", "painful_death_06", "painful_death_07"):
     if not (ROOT / f"src/main/resources/assets/recruits_rts_camera/sounds/recruits/death/{name}.ogg").is_file():
         raise AssertionError("converted mono Recruit death sound is missing: " + name)
-require(source("gradle.properties"), "mod_version=0.32.1-server.1", "semantic version must be updated")
-require(controller, "0.32.1-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
-require(source("BUILD.bat"), "recruits-rts-camera-0.32.1-server.1.jar", "build helper version must be updated")
+require(source("gradle.properties"), "mod_version=0.32.2-server.1", "semantic version must be updated")
+require(controller, "0.32.2-server.1 · DEBUG COMMAND MENU", "debug UI version must be updated")
+require(source("BUILD.bat"), "recruits-rts-camera-0.32.2-server.1.jar", "build helper version must be updated")
 
 # Server-thread dispatch: ServerThreadGate.defer runs work inline on the server thread, so a
 # deferred lambda that calls its own enclosing method recurses forever. Every dispatch must hand
@@ -1499,4 +1499,15 @@ look = source(J + "female/client/RecruitArmorLook.java")
 require(look, "ChestFace.extract(", "the chest shape follows the real armor model")
 forbid(look, "resolved == fallback", "custom-model armor must not be skipped")
 require(source(J + "regiment/subtype/WeaponClassifier.java"), "EpicKnightsWeapons.classify(", "Epic Knights table is consulted")
-print("0.32.1-server.1 source contracts passed")
+# --- 0.32.2: per-texture item capture, animated-item hand-off, full-size shape over armor ---------
+cache = source(J + "crowd/client/mesh/MeshCache.java")
+require(cache, "ItemMeshConverter.convertBaseByTexture(", "held items are captured per texture")
+forbid(cache, "instanceof ShieldItem ? Sheets.SHIELD_SHEET", "no single guessed item texture")
+conv = source(J + "crowd/client/mesh/ItemMeshConverter.java")
+require(conv, "RenderTypeTextures.texture(renderType.toString())", "capture groups by the bound texture")
+require(conv, "renderType.mode() != VertexFormat.Mode.QUADS", "non-quad item geometry keeps vanilla rendering")
+crowd = source(J + "crowd/client/render/CrowdRenderer.java")
+require(crowd, "AnimatedItemCompat.requiresVanilla(entity)", "animated items keep vanilla rendering")
+require(source(J + "crowd/config/CrowdRendererConfig.java"), '"immersive_melodies"', "Immersive Melodies is handed off by default")
+forbid(source(J + "female/client/RecruitFigureGeometry.java"), "ARMOR_FLATTEN", "the shape is full size over armor")
+print("0.32.2-server.1 source contracts passed")

@@ -16,10 +16,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * (the bare skin, or any armor plate via {@link ChestFace}); the other faces sample the adjacent edge
  * texels, so the wedge always looks like the same material. On a 12 px torso it is 5 px tall from
  * 1 px below the shoulders; the bottom edge protrudes 0.6 px at size 0 to 2.8 px at Wildfire's 0.8,
- * flattened to 70% over armor (see the config's realism note).
+ * measured from whatever surface it sits on. Over armor it is not flattened: drawn in the plate's
+ * own texture, a flattened shape disappeared into the plate (seen in game), and Wildfire does not
+ * shrink it either. {@code showInArmor=false} is the realistic option.
  */
 public final class RecruitFigureGeometry {
-    private static final float ARMOR_FLATTEN = 0.70F;
     private static final float ARMOR_STANDOFF = 0.05F; // just in front of the plate, against z-fighting
     private static final ConcurrentHashMap<String, Wedge> WEDGES = new ConcurrentHashMap<>();
 
@@ -54,7 +55,7 @@ public final class RecruitFigureGeometry {
             float tall = 5F * scale;
             float deep = 4F * scale;
             float front = f.z() - (armored ? ARMOR_STANDOFF : 0F);
-            float out = protrusion(RecruitBodyMath.bucketSize(bucket)) * scale * (armored ? ARMOR_FLATTEN : 1F);
+            float out = protrusion(RecruitBodyMath.bucketSize(bucket)) * scale;
             float angle = (float) Math.asin(Math.min(0.95F, out / tall));
             float mid = (f.x0() + f.x1()) * 0.5F;
             float gap = 0.01F;

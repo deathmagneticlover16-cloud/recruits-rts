@@ -103,6 +103,7 @@ public final class CrowdRenderer {
         // their outline while instanced. Not cached in fallbackEntities: deselecting returns them to the GPU.
         if (entity.isInvisible() || Minecraft.getInstance().shouldEntityAppearGlowing(entity)) return false;
         if (submittedEntities.size() >= CrowdRendererConfig.maximumInstances.get()) return false;
+        if (ee.lastpagans.recruitsrtscamera.crowd.client.compat.AnimatedItemCompat.requiresVanilla(entity)) return false;
         Minecraft minecraft = Minecraft.getInstance();
         double distanceSquared = minecraft.gameRenderer.getMainCamera().getPosition().distanceToSqr(entity.position());
         double renderDistance = DistantHorizonsCompat.renderDistance(CrowdRendererConfig.renderDistance.get());

@@ -46,7 +46,7 @@ register):
 
 * no chestplate, or something Wildfire says does not cover the chest: the figure in skin and clothes;
 * a covering chestplate: drawn over the armor with the armor's own texture (dyed leather keeps
-  its color and overlay), flattened to 70%, or not at all with `showInArmor = false`;
+  its color and overlay) at the same size as bare, or not at all with `showInArmor = false`;
 * armor Wildfire marks as always hiding the chest: flat.
 
 Since 0.32.1 this works for **any** armor model, as in Wildfire itself. RTS reads the chest face of
@@ -56,6 +56,10 @@ that plate's position and texture cells. Vanilla armor, Epic Knights armor (incl
 the winged hussar plate, whose texture layout differs) and generated uniform models all get a shape
 in their own material. If a model has no usable plate, the standard armor layout is used. Armor trims,
 enchantment glint and Epic Knights surcoat decorations are not drawn on the shape.
+
+Until 0.32.2 the shape was flattened to 70% over armor. Seen in a real client, that flattened shape
+in the plate's own texture could not be told apart from the plate, so armored recruits looked flat.
+It is now full size over armor, as in Wildfire.
 
 The config carries the realism note: in real period armor a woman's figure would hardly show, but
 Minecraft's models need some visible cue.

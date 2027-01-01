@@ -11,9 +11,8 @@ import ee.lastpagans.recruitsrtscamera.crowd.config.CrowdRendererConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.Model;
-import net.minecraft.client.renderer.Sheets;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
-import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -41,11 +40,13 @@ import java.util.Map;
 import java.util.Set;
 
 public final class MeshCache implements AutoCloseable {
-    private static final ResourceLocation ITEM_ATLAS = TextureAtlas.LOCATION_BLOCKS;
 
     private final LinkedHashMap<String, GpuMesh> meshes = new LinkedHashMap<>(64, 0.75F, true);
     private final Map<String, String> armorGeometries = new java.util.HashMap<>();
     private final Map<String, Long> animatedGeometryFrames = new java.util.HashMap<>();
+    /** Textures each held-item geometry draws from, in capture order. */
+    private final Map<String, List<ResourceLocation>> itemTextures = new java.util.HashMap<>();
+    private static final int MAX_ITEM_TEXTURE_ENTRIES = 4096;
 
     public MeshHandle body(HumanoidModel<?> model, ResourceLocation texture, boolean fullDetail) {
         String geometry = model.getClass().getName() + (fullDetail ? ":full" : ":lod");
@@ -127,6 +128,7 @@ public final class MeshCache implements AutoCloseable {
         meshes.clear();
         armorGeometries.clear();
         animatedGeometryFrames.clear();
+        itemTextures.clear();
     }
 
     private void armor(LivingEntity entity, LivingEntityRenderer<?, ?> renderer,
@@ -214,19 +216,38 @@ public final class MeshCache implements AutoCloseable {
         if (stack.hasFoil()) throw new IllegalStateException("Foil item requires the vanilla glint pass");
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         ResourceLocation standardTexture = BetsyRossCompat.standardTexture(stack);
-        ResourceLocation texture = stack.getItem() instanceof ShieldItem ? Sheets.SHIELD_SHEET : ITEM_ATLAS;
         boolean using = entity.isUsingItem() && entity.getUseItem() == stack;
         boolean charged = stack.getItem() instanceof CrossbowItem && CrossbowItem.isCharged(stack);
         int visualTag = stack.hasTag() ? stack.getTag().hashCode() : 0;
         String geometry = itemId + ":" + bodyModel.getClass().getName() + ":" +
                 (left ? "left" : "right") + ":" + using + ":" + charged + ":" + visualTag;
-        MeshKey key = new MeshKey(geometry, texture,
-                left ? HumanoidMeshConverter.LEFT_ITEM : HumanoidMeshConverter.RIGHT_ITEM, kind);
-        MeshHandle handle = handle(key, geometry, texture, 0xFFFFFFFF,
-                () -> ItemMeshConverter.convertBase(entity, stack, left,
-                        left ? bodyModel.leftArm : bodyModel.rightArm));
-        if (handle == null) throw new IllegalStateException("Item model produced no geometry: " + itemId);
-        result.add(handle);
+        int itemBone = left ? HumanoidMeshConverter.LEFT_ITEM : HumanoidMeshConverter.RIGHT_ITEM;
+        ModelPart arm = left ? bodyModel.leftArm : bodyModel.rightArm;
+        // One mesh per texture the item's renderer actually binds (see RenderTypeTextures): a single
+        // guessed sheet drew modded pattern layers against the wrong atlas.
+        List<ResourceLocation> textures = itemTextures.get(geometry);
+        Map<ResourceLocation, MeshData> fresh = null;
+        if (textures == null) {
+            fresh = ItemMeshConverter.convertBaseByTexture(entity, stack, left, arm);
+            if (fresh.isEmpty()) throw new IllegalStateException("Item model produced no geometry: " + itemId);
+            textures = List.copyOf(fresh.keySet());
+            if (itemTextures.size() >= MAX_ITEM_TEXTURE_ENTRIES) itemTextures.clear();
+            itemTextures.put(geometry, textures);
+        }
+        for (ResourceLocation texture : textures) {
+            String part = geometry + "|" + texture;
+            Map<ResourceLocation, MeshData> captured = fresh;
+            MeshHandle handle = handle(new MeshKey(part, texture, itemBone, kind), part, texture, 0xFFFFFFFF,
+                    () -> {
+                        Map<ResourceLocation, MeshData> parts = captured != null ? captured
+                                : ItemMeshConverter.convertBaseByTexture(entity, stack, left, arm);
+                        MeshData data = parts.get(texture);
+                        if (data == null) throw new IllegalStateException("Item texture set changed: " + itemId);
+                        return data;
+                    });
+            if (handle == null) throw new IllegalStateException("Item model produced no geometry: " + itemId);
+            result.add(handle);
+        }
         if (standardTexture != null) {
             String paintingGeometry = geometry + ":betsyross-painting:" + standardTexture;
             MeshKey paintingKey = new MeshKey(paintingGeometry, standardTexture,

@@ -3,6 +3,7 @@ package ee.lastpagans.recruitsrtscamera.crowd.client.mesh;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.DefaultedVertexConsumer;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelPart;
@@ -15,14 +16,58 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 public final class ItemMeshConverter {
     private static final int MAX_CAPTURED_VERTICES = 32_768;
     private static final VertexConsumer DISCARD = new DiscardingVertexConsumer();
 
     private ItemMeshConverter() {}
 
-    public static MeshData convertBase(LivingEntity entity, ItemStack stack, boolean leftHand, ModelPart arm) {
-        return convert(entity, stack, leftHand, arm, CapturePass.BASE, null);
+    /**
+     * Captures the item's base geometry split by the texture each draw call binds, in first-drawn
+     * order. Throws when a base draw call binds no single texture or is not quad geometry, so the
+     * caller keeps vanilla rendering instead of drawing it against the wrong sheet.
+     */
+    public static Map<ResourceLocation, MeshData> convertBaseByTexture(LivingEntity entity, ItemStack stack,
+                                                                       boolean leftHand, ModelPart arm) {
+        PartPose bind = arm.getInitialPose();
+        int bone = leftHand ? HumanoidMeshConverter.LEFT_ITEM : HumanoidMeshConverter.RIGHT_ITEM;
+        Map<ResourceLocation, MeshData.Builder> builders = new LinkedHashMap<>();
+        Map<ResourceLocation, CaptureVertexConsumer> consumers = new LinkedHashMap<>();
+        MultiBufferSource buffers = renderType -> {
+            if (isCruorPass(renderType) || isBetsyRossPaintingPass(renderType, null)) return DISCARD;
+            if (renderType.mode() != VertexFormat.Mode.QUADS) {
+                throw new IllegalStateException("Held item draws non-quad geometry (" + renderType.mode()
+                        + "); keeping the vanilla renderer");
+            }
+            String name = RenderTypeTextures.texture(renderType.toString());
+            if (name == null) {
+                throw new IllegalStateException("Held item render type binds no single texture: " + renderType);
+            }
+            ResourceLocation texture = new ResourceLocation(name);
+            return consumers.computeIfAbsent(texture, key -> {
+                MeshData.Builder builder = new MeshData.Builder();
+                builders.put(key, builder);
+                CaptureVertexConsumer consumer = new CaptureVertexConsumer(builder);
+                consumer.bone(bone);
+                consumer.pivot(bind.x / 16.0F, bind.y / 16.0F, bind.z / 16.0F);
+                return consumer;
+            });
+        };
+        render(entity, stack, leftHand, bind, buffers);
+        Map<ResourceLocation, MeshData> result = new LinkedHashMap<>();
+        int total = 0;
+        for (Map.Entry<ResourceLocation, MeshData.Builder> entry : builders.entrySet()) {
+            MeshData data = entry.getValue().buildQuads();
+            total += data.vertexCount();
+            if (!data.isEmpty()) result.put(entry.getKey(), data);
+        }
+        if (total > MAX_CAPTURED_VERTICES) {
+            throw new IllegalStateException("Item capture exceeded the geometry safety limit: " + total);
+        }
+        return result;
     }
 
     public static MeshData convertCruor(LivingEntity entity, ItemStack stack, boolean leftHand, ModelPart arm) {
@@ -51,6 +96,16 @@ public final class ItemMeshConverter {
             };
             return capture ? consumer : DISCARD;
         };
+        render(entity, stack, leftHand, bind, buffers);
+        MeshData data = builder.buildQuads();
+        if (data.vertexCount() > MAX_CAPTURED_VERTICES) {
+            throw new IllegalStateException("Item capture exceeded the geometry safety limit: " + data.vertexCount());
+        }
+        return data;
+    }
+
+    private static void render(LivingEntity entity, ItemStack stack, boolean leftHand, PartPose bind,
+                               MultiBufferSource buffers) {
         PoseStack pose = new PoseStack();
         pose.translate(bind.x / 16.0F, bind.y / 16.0F, bind.z / 16.0F);
         pose.mulPose(Axis.XP.rotationDegrees(-90.0F));
@@ -60,11 +115,6 @@ public final class ItemMeshConverter {
                 entity, stack,
                 leftHand ? ItemDisplayContext.THIRD_PERSON_LEFT_HAND : ItemDisplayContext.THIRD_PERSON_RIGHT_HAND,
                 leftHand, pose, buffers, entity.level(), 0x00F000F0, OverlayTexture.NO_OVERLAY, entity.getId());
-        MeshData data = builder.buildQuads();
-        if (data.vertexCount() > MAX_CAPTURED_VERTICES) {
-            throw new IllegalStateException("Item capture exceeded the geometry safety limit: " + data.vertexCount());
-        }
-        return data;
     }
 
     private static boolean isCruorPass(RenderType renderType) {
